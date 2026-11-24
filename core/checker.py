@@ -109,7 +109,8 @@ class BrowserSession:
 
         proxy = (self.cfg.engines.get(self.name) or {}).get("proxy") or ""
         if self.name == "google" and not proxy and self.cfg.headless:
-            self.emit({"type": "log", "level": "warn", "message": "谷歌未配置代理，若网络不通将跳过该引擎。"})
+            self.emit({"type": "log", "level": "warn",
+                       "message": "谷歌未配置代理，将按直连尝试；若网络不通，会逐个任务记录为异常。"})
 
         choice = select_browser()
         if choice.mode == "bundled":
