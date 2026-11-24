@@ -239,6 +239,28 @@ class ReportTests(unittest.TestCase):
             self.assertIn("页内位次", hit_text)
             self.assertIn("全局排名", hit_text)
 
+    def test_summary_meta_is_one_row(self) -> None:
+        from openpyxl import load_workbook
+        from core.report import write_reports
+
+        meta = {"目标域名": "example.com", "品牌数": 1, "开始时间": "2026-01-01 10:00:00",
+                "结束时间": "2026-01-01 10:00:05", "关键词数": 1, "引擎数": 1, "翻页上限": 2,
+                "任务数": 1, "命中任务数": 1, "命中记录数": 1, "检查页数": 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            write_reports(out, [], [], [], meta)
+            ws = load_workbook(out / "收录查询报告.xlsx")["汇总"]
+            labels = [c.value for c in ws[2]][:11]
+            values = [c.value for c in ws[3]][:11]
+            self.assertEqual(labels, ["目标域名", "品牌数", "开始时间", "结束时间", "关键词数", "引擎数",
+                                      "翻页上限", "任务数", "命中任务数", "命中记录数", "检查页数"])
+            self.assertEqual(values[0], "example.com")
+            self.assertEqual(values[6], 2)
+            self.assertEqual(values[10], 1)
+            # 参数区只占 2、3 两行，表头从第 5 行开始
+            self.assertIsNone(ws.cell(row=4, column=1).value)
+            self.assertEqual(ws.cell(row=5, column=1).value, "时间")
+
 
 if __name__ == "__main__":
     unittest.main()
