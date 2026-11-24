@@ -88,10 +88,14 @@ class QueryPage(QWidget):
         run_lay.addWidget(self.summary)
         lay.addWidget(run_panel)
 
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(10)
+        filter_bar = QWidget()
+        filter_bar.setObjectName("FilterBar")
+        filter_bar.setAttribute(Qt.WA_StyledBackground, True)
+        filter_row = QHBoxLayout(filter_bar)
+        filter_row.setContentsMargins(14, 8, 14, 8)
+        filter_row.setSpacing(13)
         filter_title = QLabel("命中类型")
-        filter_title.setObjectName("Caption")
+        filter_title.setObjectName("FieldLabel")
         filter_row.addWidget(filter_title)
         self.type_checks: dict[str, QCheckBox] = {}
         for key, label in TYPE_ORDER:
@@ -100,12 +104,11 @@ class QueryPage(QWidget):
             cb.stateChanged.connect(self._render_all)
             self.type_checks[key] = cb
             filter_row.addWidget(cb)
-        filter_row.addSpacing(8)
+        filter_row.addStretch(1)
         self.hit_summary = QLabel("命中 0 · 任务 0 · 页面 0")
         self.hit_summary.setObjectName("Caption")
         filter_row.addWidget(self.hit_summary)
-        filter_row.addStretch(1)
-        lay.addLayout(filter_row)
+        lay.addWidget(filter_bar)
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)

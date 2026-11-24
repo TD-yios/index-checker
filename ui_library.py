@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import Any
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont
+from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMessageBox, QPushButton, QStackedWidget, QTableWidget,
@@ -17,7 +17,7 @@ from ui_shared import (
     primary_button,
 )
 from ui_theme import (
-    BRAND_PALETTE, PAGE_GAP, PAGE_MARGINS, TEXT_FAINT, TEXT_MUTED, TEXT_SUB,
+    BRAND_PALETTE, CHECK_ICON, PAGE_GAP, PAGE_MARGINS, TEXT_FAINT, TEXT_MUTED, TEXT_SUB,
     bold_font, plain,
 )
 
@@ -326,9 +326,11 @@ class LibraryPage(QWidget):
         btn = QPushButton("")
         btn.setObjectName("RowCheck")
         btn.setCheckable(True)
-        btn.setFixedSize(18, 18)
+        btn.setFixedSize(16, 16)
+        btn.setIconSize(QSize(12, 12))
         btn.setCursor(Qt.PointingHandCursor)
-        btn.toggled.connect(lambda checked, b=btn: b.setText("✓" if checked else ""))
+        btn.toggled.connect(lambda checked, b=btn: b.setIcon(QIcon(CHECK_ICON if checked else "")))
+        btn.setIcon(QIcon(CHECK_ICON if btn.isChecked() else ""))
         return btn
 
     def _insert_group_header(self, brand: str, group: list[dict[str, Any]]) -> None:

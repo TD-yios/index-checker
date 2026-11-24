@@ -198,6 +198,7 @@ QLabel#ValueStrong {{ font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; colo
 /* ---------- 容器 ---------- */
 QWidget#SummaryStrip {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
 QWidget#Panel {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
+QWidget#FilterBar {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
 QWidget#Toolbar {{ background: {SURFACE}; border-bottom: 1px solid {BORDER_SOFT}; }}
 QWidget#BatchBar {{ background: {SURFACE_SUB}; border-bottom: 1px solid {BORDER_SOFT}; }}
 QWidget#Footer {{ background: {SURFACE_SUB}; border-top: 1px solid {BORDER_SOFT}; }}
@@ -223,7 +224,7 @@ QPushButton#PrimaryButton {{
 }}
 QPushButton#PrimaryButton:hover {{ background: {PRIMARY_HOVER}; }}
 QPushButton#PrimaryButton:disabled {{
-    background: {PRIMARY_DISABLED}; border-color: {PRIMARY_DISABLED}; color: {PRIMARY_DISABLED_TEXT};
+    background: {SURFACE_ALT}; border-color: {BORDER}; color: {TEXT_FAINT}; font-weight: {WEIGHT_MEDIUM};
 }}
 QPushButton#GhostButton {{
     background: {SURFACE}; color: {TEXT_SUB}; border: 1px solid {BORDER_STRONG};
@@ -232,7 +233,7 @@ QPushButton#GhostButton {{
 }}
 QPushButton#GhostButton:hover {{ background: {SURFACE_SUB}; border-color: {GHOST_HOVER_BORDER}; }}
 QPushButton#GhostButton:disabled {{
-    background: {SURFACE_SUB}; color: {DISABLED_TEXT}; border-color: {BORDER_SOFT};
+    background: {SURFACE}; color: {TEXT_FAINT}; border-color: {BORDER_SOFT};
 }}
 QPushButton#DangerButton {{
     background: {DANGER_SURFACE}; color: {DANGER}; border: 1px solid {DANGER_BORDER};
@@ -241,7 +242,7 @@ QPushButton#DangerButton {{
 }}
 QPushButton#DangerButton:hover {{ background: {DANGER_HOVER}; }}
 QPushButton#DangerButton:disabled {{
-    background: {SURFACE_SUB}; color: {DISABLED_TEXT}; border-color: {BORDER_SOFT};
+    background: {SURFACE}; color: {TEXT_FAINT}; border-color: {BORDER_SOFT};
 }}
 QPushButton#LinkButton {{
     background: transparent; border: none; color: {LINK}; font-size: {FONT_BODY}px;
@@ -250,9 +251,9 @@ QPushButton#LinkButton {{
 QPushButton#LinkButton:hover {{ color: {PRIMARY_DARK}; }}
 QPushButton#LinkButton:disabled {{ color: {LINK_DISABLED}; }}
 QPushButton#RowCheck {{
-    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 4px;
-    color: {PRIMARY_TEXT}; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; padding: 0;
+    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 4px; padding: 0;
 }}
+QPushButton#RowCheck:hover {{ border-color: {PRIMARY}; }}
 QPushButton#RowCheck:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; }}
 QPushButton#RowPrimary {{
     background: {PRIMARY_SOFT}; color: {LINK}; border: 1px solid {PRIMARY_SOFT_BORDER};
@@ -343,10 +344,11 @@ QComboBox QAbstractItemView {{
     selection-color: {TEXT};
 }}
 QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT_SUB}; spacing: 6px; background: transparent; }}
-QCheckBox::indicator {{ width: 15px; height: 15px; }}
-QCheckBox::indicator:unchecked {{ border: 1px solid {BORDER_STRONG}; background: {SURFACE}; border-radius: 3px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; }}
+QCheckBox::indicator:unchecked {{ border: 1px solid {BORDER_STRONG}; background: {SURFACE}; border-radius: 4px; }}
+QCheckBox::indicator:unchecked:hover {{ border-color: {PRIMARY}; }}
 QCheckBox::indicator:checked {{
-    border: 1px solid {PRIMARY}; background: {PRIMARY}; border-radius: 3px;
+    border: 1px solid {PRIMARY}; background: {PRIMARY}; border-radius: 4px;
     image: url("{CHECK_ICON}"); image-position: center;
 }}
 QGroupBox {{
