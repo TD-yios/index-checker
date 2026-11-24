@@ -18,8 +18,14 @@ $Item = $Stable.downloads.chrome | Where-Object { $_.platform -eq "win64" } | Se
 if (-not $Item) { throw "未找到 win64 版本的下载地址" }
 
 $Zip = Join-Path $Vendor "chrome-win64.zip"
+$MirrorUrl = "https://cdn.npmmirror.com/binaries/chrome-for-testing/$($Stable.version)/win64/chrome-win64.zip"
 Write-Host "下载 Chrome $($Stable.version) ..."
-& curl.exe -L --fail --retry 2 -o $Zip $Item.url
+if (Test-Path $Zip) { Remove-Item $Zip -Force }
+& "$env:SystemRoot\System32\curl.exe" -L --fail --retry 2 -o $Zip $MirrorUrl
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "国内镜像下载失败，改试 Google 官方地址 ..."
+    & "$env:SystemRoot\System32\curl.exe" -L --fail --retry 2 -o $Zip $Item.url
+}
 if ($LASTEXITCODE -ne 0) { throw "下载失败，退出码 $LASTEXITCODE" }
 
 Write-Host "解压..."
