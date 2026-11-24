@@ -356,6 +356,14 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
     background: {SURFACE_SUB}; color: {TEXT_MUTED};
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
+QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT_SUB}; spacing: 6px; background: none; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; }}
+QCheckBox::indicator:unchecked {{ border: 1px solid {BORDER_STRONG}; background: {SURFACE}; border-radius: {RADIUS_XS}px; }}
+QCheckBox::indicator:unchecked:hover {{ border-color: {PRIMARY}; }}
+QCheckBox::indicator:checked {{
+    border: 1px solid {PRIMARY}; background: {PRIMARY}; border-radius: {RADIUS_XS}px;
+    image: url("{CHECK_ICON}"); image-position: center;
+}}
 QGroupBox {{
     background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px;
     margin-top: 11px; padding: 12px 12px 10px 12px;
