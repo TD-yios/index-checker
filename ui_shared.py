@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from core.browser import select_browser
 from core.config import ENGINE_LABEL
 from ui_theme import (
-    DANGER, FONT_MICRO, PRIMARY_DARK, SUCCESS, TEXT_MUTED, WARNING,
+    DANGER, DOT_SIZE, FONT_MICRO, PRIMARY_DARK, STAT_STRIP_HEIGHT, SUCCESS, TEXT_MUTED, WARNING,
     STYLE as THEME_STYLE, plain,
 )
 
@@ -302,7 +302,7 @@ class StatStrip(QWidget):
         super().__init__(parent)
         self.setObjectName("SummaryStrip")
         self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setFixedHeight(64)
+        self.setFixedHeight(STAT_STRIP_HEIGHT)
         h = QHBoxLayout(self)
         h.setContentsMargins(20, 0, 20, 0)
         h.setSpacing(12)
@@ -325,7 +325,7 @@ class StatStrip(QWidget):
                   ("miss", "未命中", DANGER), ("error", "异常", TEXT_MUTED)]
         for key, text, color in labels:
             dot = QLabel()
-            dot.setFixedSize(6, 6)
+            dot.setFixedSize(DOT_SIZE, DOT_SIZE)
             dot.setStyleSheet(f"background:{color};border-radius:3px;")
             h.addWidget(dot)
             number = QLabel("0")

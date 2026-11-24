@@ -17,8 +17,8 @@ from ui_shared import (
     primary_button,
 )
 from ui_theme import (
-    BRAND_PALETTE, CHECK_ICON, PAGE_GAP, PAGE_MARGINS, TEXT_FAINT, TEXT_MUTED, TEXT_SUB,
-    bold_font, plain,
+    BRAND_PALETTE, CHECK_ICON, PAGE_GAP, PAGE_MARGINS, TABLE_ROW_HEIGHT,
+    TEXT_FAINT, TEXT_MUTED, TEXT_SUB, bold_font, plain,
 )
 
 STATUS_LABEL = {
@@ -82,7 +82,7 @@ class LibraryPage(QWidget):
         toolbar.setObjectName("Toolbar")
         toolbar.setAttribute(Qt.WA_StyledBackground, True)
         toolbar_lay = QHBoxLayout(toolbar)
-        toolbar_lay.setContentsMargins(18, 11, 18, 11)
+        toolbar_lay.setContentsMargins(16, 10, 16, 10)
         toolbar_lay.setSpacing(12)
         tabs_box = QWidget()
         tabs_box.setObjectName("TabsBox")
@@ -118,14 +118,13 @@ class LibraryPage(QWidget):
         batch.setObjectName("BatchBar")
         batch.setAttribute(Qt.WA_StyledBackground, True)
         batch_lay = QHBoxLayout(batch)
-        batch_lay.setContentsMargins(18, 9, 18, 9)
+        batch_lay.setContentsMargins(16, 8, 16, 8)
         batch_lay.setSpacing(11)
         self.select_all = QCheckBox("全选")
         self.select_all.setTristate(True)
         self.select_all.stateChanged.connect(self._select_all_changed)
         batch_lay.addWidget(self.select_all)
         self.selected_label = QLabel("勾选关键词后可批量查询")
-        self.selected_label.setObjectName("SelectedText")
         self.selected_label.setObjectName("Caption")
         self.selected_label.setTextFormat(Qt.RichText)
         batch_lay.addWidget(self.selected_label)
@@ -175,7 +174,7 @@ class LibraryPage(QWidget):
 
         self.empty = QWidget()
         empty_lay = QVBoxLayout(self.empty)
-        empty_lay.setContentsMargins(20, 60, 20, 60)
+        empty_lay.setContentsMargins(16, 60, 16, 60)
         empty_lay.setSpacing(8)
         empty_lay.setAlignment(Qt.AlignCenter)
         empty_title = QLabel("还没有关键词")
@@ -337,7 +336,7 @@ class LibraryPage(QWidget):
         row = self.table.rowCount()
         self.table.insertRow(row)
         self.table.setSpan(row, 0, 1, 7)
-        self.table.setRowHeight(row, 42)
+        self.table.setRowHeight(row, TABLE_ROW_HEIGHT)
         header = QWidget()
         header.setObjectName("BrandGroupHeader")
         header.setAttribute(Qt.WA_StyledBackground, True)
@@ -354,10 +353,6 @@ class LibraryPage(QWidget):
         self.ids_by_brand[brand] = ids
         check.toggled.connect(lambda checked, b=brand: self._toggle_group(b, checked))
         h.addWidget(check)
-        dot = QLabel()
-        dot.setFixedSize(7, 7)
-        dot.setStyleSheet(f"background:{self.brand_colors.get(brand, TEXT_SUB)};border-radius:2px;")
-        h.addWidget(dot)
         name = QLabel(brand)
         name.setObjectName("BrandGroupName")
         h.addWidget(name)
@@ -390,12 +385,12 @@ class LibraryPage(QWidget):
         query_brand.clicked.connect(lambda _=False, b=brand: self._query_brand(b))
         h.addWidget(query_brand)
         self.table.setCellWidget(row, 0, header)
-        self.table.setRowHeight(row, 38)
+        self.table.setRowHeight(row, TABLE_ROW_HEIGHT)
 
     def _insert_record_row(self, record: dict[str, Any]) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
-        self.table.setRowHeight(row, 48)
+        self.table.setRowHeight(row, TABLE_ROW_HEIGHT)
         record_id = int(record["id"])
         self.row_ids[row] = record_id
         for col in range(7):

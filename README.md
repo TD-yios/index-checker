@@ -145,11 +145,13 @@ UI smoke 需要先设置 `IC_UI_SMOKE=1`。
 - 字号 6 档：11 辅助 / 12 正文 / 13 小标题 / 15 空态标题 / 20 对话框标题 / 26 页面标题。
 - 字重 4 档：400 常规 / 600 中等 / 700 半粗 / 800 粗。
 - 颜色令牌：`BG / SURFACE / BORDER / TEXT / TEXT_SUB / TEXT_MUTED / PRIMARY / LINK / SUCCESS / WARNING / DANGER / INFO` 及各自的 soft 变体；行底色 `ROW_HIT_BG / ROW_ERROR_BG / ROW_SELECT_BG`；品牌色 `BRAND_PALETTE`。
-- 尺寸：按钮高 34、行内小按钮 28、表格数据行 44、输入框圆角 6、卡片圆角 10；页面边距 `(24,20,24,16)`，卡片内边距 `(16,14,16,12)`，对话框内边距 `(20,18,20,16)`。
+- 尺寸：按钮高 34、行内小按钮 28、导航高 40、表格表头 40、数据行 44、统计条 64、进度条 12；圆角 4（勾选框）/6（输入框、标签）/8（按钮）/10（卡片）；页面边距 `(24,20,24,16)`，卡片内边距 `(16,14,16,12)`，对话框内边距 `(20,18,20,16)`。
+- 视图切换统一用 `TabsBox + FilterTab` 胶囊按钮（关键词库筛选、查询任务的查询结果 / 分类统计 / 运行日志），不再用带下划线的 QTabBar。
 - 控件样式用具名对象：`PageTitle / PageSub / SectionTitle / DialogTitle / FieldLabel / Caption / Meta / ValueStrong / PrimaryButton / GhostButton / Status* / Tag*` 等；不要再临时 `setStyleSheet` 拼颜色（品牌色圆点这类运行时取值的除外）。
 - 状态用动态属性：`RunStatus[state]`、`ProxyStatus[state]`，改属性后调用 `repolish(widget)` 重刷。
 - 空列表统一用 `ui_shared.empty_block(标题, 说明, 按钮文案, 回调)`，不要再单独摆一行灰字。
 - 勾选图标为 `assets/check.png`（透明底白色对勾），走 `ui_theme.asset_url()` 解析，打包时需要一起带上 `assets/check.png`。
+- 已知例外（有意保留）：Logo 字标用 `FONT_LOGO=18 / FONT_LOGO_LARGE=26` 两档专用字号；侧栏宽 214、搜索框 250、导入文本框 104、预览表 230 这类单点布局尺寸仍在各页面写死；数字框 / 下拉框的上下箭头沿用系统绘制。
 
 ## 输出结构
 

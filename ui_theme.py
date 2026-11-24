@@ -77,6 +77,8 @@ FONT_SECTION = 13
 FONT_EMPTY = 15
 FONT_DIALOG = 20
 FONT_PAGE = 26
+FONT_LOGO = 18        # 仅用于 Logo 字标
+FONT_LOGO_LARGE = 26  # 仅用于关于页大 Logo
 
 WEIGHT_REGULAR = 400
 WEIGHT_MEDIUM = 600
@@ -91,9 +93,11 @@ SPACE_LG = 16
 SPACE_XL = 20
 SPACE_2XL = 24
 
+RADIUS_XS = 4
 RADIUS_INPUT = 6
 RADIUS_BUTTON = 8
 RADIUS_CARD = 10
+RADIUS_LOGO = 18
 
 PAGE_MARGINS = (24, 20, 24, 16)
 PAGE_GAP = 14
@@ -106,6 +110,11 @@ BUTTON_HEIGHT_SMALL = 28
 NAV_HEIGHT = 40
 TABLE_HEADER_HEIGHT = 40
 TABLE_ROW_HEIGHT = 44
+STAT_STRIP_HEIGHT = 64
+PROGRESS_HEIGHT = 12
+DOT_SIZE = 6
+SCROLLBAR_WIDTH = 10
+SCROLLBAR_RADIUS = 5
 
 
 def plain(widget: QWidget) -> QWidget:
@@ -114,11 +123,19 @@ def plain(widget: QWidget) -> QWidget:
     return widget
 
 
-def bold_font(size_pt: int = 9) -> QFont:
-    """表格单元格用的加粗字体，与 12px 正文视觉一致。"""
+_WEIGHT_ENUM = {
+    WEIGHT_REGULAR: QFont.Weight.Normal,
+    WEIGHT_MEDIUM: QFont.Weight.DemiBold,
+    WEIGHT_SEMI: QFont.Weight.Bold,
+    WEIGHT_BOLD: QFont.Weight.ExtraBold,
+}
+
+
+def bold_font(size_px: int = FONT_BODY, weight: int = WEIGHT_SEMI) -> QFont:
+    """表格单元格用的加粗字体，默认与正文同尺寸（像素制，不再混用 pt）。"""
     font = QFont("Microsoft YaHei UI")
-    font.setPointSize(size_pt)
-    font.setBold(True)
+    font.setPixelSize(size_px)
+    font.setWeight(_WEIGHT_ENUM.get(weight, QFont.Weight.Bold))
     return font
 
 
@@ -149,14 +166,14 @@ QWidget#Plain {{ background: transparent; }}
 /* ---------- 侧边栏 ---------- */
 QWidget#SideBar {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
 QLabel#BrandMark {{
-    background: {PRIMARY}; color: #FFFFFF; border-radius: 10px;
-    font-size: 17px; font-weight: {WEIGHT_BOLD};
+    background: {PRIMARY}; color: {WHITE}; border-radius: {RADIUS_CARD}px;
+    font-size: {FONT_LOGO}px; font-weight: {WEIGHT_BOLD};
 }}
 QLabel#AboutMark {{
-    background: {PRIMARY}; color: #FFFFFF; border-radius: 18px;
-    font-size: 28px; font-weight: {WEIGHT_BOLD};
+    background: {PRIMARY}; color: {WHITE}; border-radius: {RADIUS_LOGO}px;
+    font-size: {FONT_LOGO_LARGE}px; font-weight: {WEIGHT_BOLD};
 }}
-QLabel#BrandName {{ font-size: 18px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#BrandName {{ font-size: {FONT_LOGO}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
 QLabel#BrandSub {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; font-weight: {WEIGHT_SEMI}; letter-spacing: 1px; }}
 QLabel#NavSection {{
     font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI}; color: {PRIMARY_DARK};
@@ -203,7 +220,7 @@ QWidget#Toolbar {{ background: {SURFACE}; border-bottom: 1px solid {BORDER_SOFT}
 QWidget#BatchBar {{ background: {SURFACE_SUB}; border-bottom: 1px solid {BORDER_SOFT}; }}
 QWidget#Footer {{ background: {SURFACE_SUB}; border-top: 1px solid {BORDER_SOFT}; }}
 QWidget#TabsBox {{ background: {SURFACE_ALT}; border-radius: {RADIUS_BUTTON}px; }}
-QLabel#StatNumber {{ font-size: 22px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#StatNumber {{ font-size: {FONT_DIALOG}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
 QLabel#StatNumberSmall {{ font-size: {FONT_EMPTY}px; font-weight: {WEIGHT_BOLD}; color: {TEXT_SUB}; }}
 QLabel#StatLabel {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; font-weight: {WEIGHT_SEMI}; }}
 
@@ -211,7 +228,7 @@ QLabel#StatLabel {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; font-weight:
 QPushButton {{ font-family: inherit; }}
 QPushButton#FilterTab {{
     background: transparent; border: none; border-radius: {RADIUS_INPUT}px; padding: 0 11px;
-    min-height: 30px; color: {TEXT_MUTED}; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
+    min-height: {BUTTON_HEIGHT_SMALL}px; color: {TEXT_MUTED}; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
 }}
 QPushButton#FilterTab:hover {{ color: {TEXT_SUB}; }}
 QPushButton#FilterTab:checked {{
@@ -251,7 +268,7 @@ QPushButton#LinkButton {{
 QPushButton#LinkButton:hover {{ color: {PRIMARY_DARK}; }}
 QPushButton#LinkButton:disabled {{ color: {LINK_DISABLED}; }}
 QPushButton#RowCheck {{
-    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 4px; padding: 0;
+    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS_XS}px; padding: 0;
 }}
 QPushButton#RowCheck:hover {{ border-color: {PRIMARY}; }}
 QPushButton#RowCheck:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; }}
@@ -270,7 +287,7 @@ QPushButton#RowGhost:hover {{ background: {SURFACE_SUB}; }}
 
 /* ---------- 状态与标签 ---------- */
 QLabel#StatusHit, QLabel#StatusPending, QLabel#StatusMiss, QLabel#StatusError, QLabel#StatusRunning {{
-    border-radius: 6px; padding: 2px 8px; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
+    border-radius: {RADIUS_INPUT}px; padding: 2px 8px; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
 }}
 QLabel#StatusHit {{ background: {SUCCESS_SOFT}; color: {SUCCESS}; }}
 QLabel#StatusPending {{ background: {WARNING_SOFT}; color: {WARNING}; }}
@@ -278,7 +295,7 @@ QLabel#StatusMiss {{ background: {DANGER_SOFT}; color: {DANGER}; }}
 QLabel#StatusError {{ background: {DANGER_SOFT}; color: {DANGER}; }}
 QLabel#StatusRunning {{ background: {INFO_SOFT}; color: {INFO}; }}
 QLabel#TagBrand, QLabel#TagCard, QLabel#TagAd, QLabel#TagOrganic, QLabel#TagGray {{
-    border-radius: 6px; padding: 2px 7px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
+    border-radius: {RADIUS_INPUT}px; padding: 2px 7px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
 }}
 QLabel#TagBrand {{ background: {WARNING_SOFT}; color: {WARNING}; }}
 QLabel#TagCard {{ background: {INFO_SOFT}; color: {INFO}; }}
@@ -301,7 +318,7 @@ QWidget#BrandGroupHeader {{ background: {SURFACE_ALT}; border-top: 1px solid {BO
 QLabel#BrandGroupName {{ font-size: {FONT_SECTION}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
 QLabel#GroupCount {{
     background: {SURFACE}; color: {TEXT_MUTED}; border: 1px solid {BORDER};
-    border-radius: 4px; padding: 2px 6px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_MEDIUM};
+    border-radius: {RADIUS_INPUT}px; padding: 2px 7px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_MEDIUM};
 }}
 QLabel#GroupUrls {{ font-size: {FONT_MICRO}px; color: {TEXT_SUB}; }}
 
@@ -318,10 +335,10 @@ QHeaderView::section {{
     min-height: {TABLE_HEADER_HEIGHT}px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
 }}
 QTableCornerButton::section {{ background: {SURFACE_SUB}; border: none; }}
-QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
-QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
-QScrollBar::handle:vertical {{ background: {BORDER_STRONG}; border-radius: 5px; min-height: 32px; margin: 2px 0; }}
-QScrollBar::handle:horizontal {{ background: {BORDER_STRONG}; border-radius: 5px; min-width: 32px; margin: 0 2px; }}
+QScrollBar:vertical {{ background: transparent; width: {SCROLLBAR_WIDTH}px; margin: 0; }}
+QScrollBar:horizontal {{ background: transparent; height: {SCROLLBAR_WIDTH}px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {BORDER_STRONG}; border-radius: {SCROLLBAR_RADIUS}px; min-height: 32px; margin: 2px 0; }}
+QScrollBar::handle:horizontal {{ background: {BORDER_STRONG}; border-radius: {SCROLLBAR_RADIUS}px; min-width: 32px; margin: 0 2px; }}
 QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background: {TEXT_FAINT}; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: transparent; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
@@ -339,39 +356,19 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
     background: {SURFACE_SUB}; color: {TEXT_MUTED};
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
-QComboBox QAbstractItemView {{
-    background: {SURFACE}; border: 1px solid {BORDER}; selection-background-color: {PRIMARY_SOFT};
-    selection-color: {TEXT};
-}}
-QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT_SUB}; spacing: 6px; background: transparent; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; }}
-QCheckBox::indicator:unchecked {{ border: 1px solid {BORDER_STRONG}; background: {SURFACE}; border-radius: 4px; }}
-QCheckBox::indicator:unchecked:hover {{ border-color: {PRIMARY}; }}
-QCheckBox::indicator:checked {{
-    border: 1px solid {PRIMARY}; background: {PRIMARY}; border-radius: 4px;
-    image: url("{CHECK_ICON}"); image-position: center;
-}}
 QGroupBox {{
     background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px;
-    margin-top: 11px; padding: 12px 10px 10px 10px;
-    font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; color: {TEXT_SUB};
+    margin-top: 11px; padding: 12px 12px 10px 12px;
+    font-size: {FONT_SECTION}px; font-weight: {WEIGHT_SEMI}; color: {TEXT_SUB};
 }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; background: {SURFACE}; }}
 
-/* ---------- 标签页 / 进度 / 其他 ---------- */
-QTabWidget::pane {{ border: none; background: {SURFACE}; }}
-QTabBar::tab {{
-    background: transparent; padding: 8px 15px; color: {TEXT_MUTED};
-    font-size: {FONT_BODY}px; font-weight: {WEIGHT_MEDIUM};
-}}
-QTabBar::tab:selected {{
-    color: {TEXT}; font-weight: {WEIGHT_BOLD}; border-bottom: 2px solid {PRIMARY};
-}}
+/* ---------- 进度 / 其他 ---------- */
 QProgressBar {{
     border: none; background: {BORDER_SOFT}; border-radius: 6px;
     text-align: center; color: {TEXT_SUB}; font-size: {FONT_MICRO}px;
 }}
-QProgressBar::chunk {{ background: {PRIMARY}; border-radius: 6px; }}
+QProgressBar::chunk {{ background: {PRIMARY}; border-radius: {RADIUS_INPUT}px; }}
 QPlainTextEdit#Log {{
     background: {CONSOLE_BG}; color: {CONSOLE_TEXT}; font-family: Consolas, "Microsoft YaHei UI";
     font-size: {FONT_BODY}px; border: none; border-radius: {RADIUS_INPUT}px; padding: 10px;

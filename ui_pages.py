@@ -14,7 +14,7 @@ from ui_shared import (
     StatStrip, empty_block, ghost_button, link_button, make_page_head, open_path, primary_button,
 )
 from ui_theme import (
-    PAGE_GAP, PAGE_MARGINS, TEXT_SUB, WARNING,
+    PAGE_GAP, PAGE_MARGINS, TABLE_ROW_HEIGHT, TEXT_SUB, WARNING,
     bold_font, plain,
 )
 
@@ -154,7 +154,7 @@ class DashboardPage(QWidget):
         for r in shown:
             row = self.pending_table.rowCount()
             self.pending_table.insertRow(row)
-            self.pending_table.setRowHeight(row, 40)
+            self.pending_table.setRowHeight(row, TABLE_ROW_HEIGHT)
             values = [r.get("brand", ""), r.get("keyword", ""), r.get("target_url", ""),
                       "查询中" if r.get("last_status") == "running" else "待查"]
             for col, value in enumerate(values):

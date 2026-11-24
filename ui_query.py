@@ -7,8 +7,8 @@ from typing import Any
 from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QHBoxLayout, QHeaderView, QLabel,
-    QProgressBar, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem,
+    QAbstractItemView, QButtonGroup, QCheckBox, QHBoxLayout, QHeaderView, QLabel,
+    QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget, QPlainTextEdit,
 )
 
@@ -18,8 +18,8 @@ from ui_shared import (
     open_path, primary_button,
 )
 from ui_theme import (
-    LINK, PAGE_GAP, PAGE_MARGINS, ROW_ERROR_BG, ROW_HIT_BG, TEXT_SUB,
-    bold_font, repolish,
+    LINK, PAGE_GAP, PAGE_MARGINS, PROGRESS_HEIGHT, ROW_ERROR_BG, ROW_HIT_BG,
+    TABLE_ROW_HEIGHT, TEXT_SUB, bold_font, plain, repolish,
 )
 
 
@@ -78,7 +78,7 @@ class QueryPage(QWidget):
         top.addWidget(self.count_label)
         run_lay.addLayout(top)
         self.progress = QProgressBar()
-        self.progress.setFixedHeight(12)
+        self.progress.setFixedHeight(PROGRESS_HEIGHT)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
@@ -92,7 +92,7 @@ class QueryPage(QWidget):
         filter_bar.setObjectName("FilterBar")
         filter_bar.setAttribute(Qt.WA_StyledBackground, True)
         filter_row = QHBoxLayout(filter_bar)
-        filter_row.setContentsMargins(14, 8, 14, 8)
+        filter_row.setContentsMargins(16, 8, 16, 8)
         filter_row.setSpacing(13)
         filter_title = QLabel("命中类型")
         filter_title.setObjectName("FieldLabel")
@@ -110,8 +110,35 @@ class QueryPage(QWidget):
         filter_row.addWidget(self.hit_summary)
         lay.addWidget(filter_bar)
 
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        view_row = QWidget()
+        view_row.setObjectName("Toolbar")
+        view_row.setAttribute(Qt.WA_StyledBackground, True)
+        view_outer = QHBoxLayout(view_row)
+        view_outer.setContentsMargins(16, 8, 16, 8)
+        view_outer.setSpacing(0)
+        view_box = QWidget()
+        view_box.setObjectName("TabsBox")
+        view_box.setAttribute(Qt.WA_StyledBackground, True)
+        view_lay = QHBoxLayout(view_box)
+        view_lay.setContentsMargins(3, 3, 3, 3)
+        view_lay.setSpacing(2)
+        self.view_group = QButtonGroup(self)
+        self.view_group.setExclusive(True)
+        self.view_buttons: dict[str, QPushButton] = {}
+        for index, label in enumerate(["查询结果", "分类统计", "运行日志"]):
+            btn = QPushButton(label)
+            btn.setObjectName("FilterTab")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, i=index: self.stack.setCurrentIndex(i))
+            self.view_group.addButton(btn)
+            view_lay.addWidget(btn)
+            self.view_buttons[label] = btn
+        view_outer.addWidget(view_box)
+        view_outer.addStretch(1)
+        lay.addWidget(view_row)
+
+        self.stack = QStackedWidget()
         self.results = QTableWidget(0, 9)
         self.results.setObjectName("ResultTable")
         self.results.setHorizontalHeaderLabels([
@@ -126,7 +153,7 @@ class QueryPage(QWidget):
         self.results.cellDoubleClicked.connect(self._open_cell)
         self._setup_table(self.results, [90, 150, 210, 82, 42, 90, 52, 300, 70])
         self.results.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.tabs.addTab(self.results, "查询结果")
+        self.stack.addWidget(self.results)
 
         self.class_table = QTableWidget(0, 8)
         self.class_table.setObjectName("ResultTable")
@@ -140,14 +167,15 @@ class QueryPage(QWidget):
         self.class_table.setWordWrap(False)
         self._setup_table(self.class_table, [90, 150, 70, 100, 55, 70, 78, 500])
         self.class_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Stretch)
-        self.tabs.addTab(self.class_table, "分类统计")
+        self.stack.addWidget(self.class_table)
 
         self.log = QPlainTextEdit()
         self.log.setObjectName("Log")
         self.log.setReadOnly(True)
         self.log.setPlaceholderText("查询日志会显示在这里…")
-        self.tabs.addTab(self.log, "运行日志")
-        lay.addWidget(self.tabs, 1)
+        self.stack.addWidget(self.log)
+        lay.addWidget(self.stack, 1)
+        self.view_buttons["查询结果"].setChecked(True)
 
         self.results_hint = empty_block(
             "还没有查询结果",
@@ -182,7 +210,8 @@ class QueryPage(QWidget):
         self.class_table.setRowCount(0)
         self._sync_results_hint()
         self.log.clear()
-        self.tabs.setCurrentWidget(self.results)
+        self.stack.setCurrentIndex(0)
+        self.view_buttons["查询结果"].setChecked(True)
         self.progress.setRange(0, self.total_tasks)
         self.progress.setValue(0)
         self.count_label.setText(f"0 / {self.total_tasks}")
@@ -357,7 +386,7 @@ class QueryPage(QWidget):
                 first = st["first"].get(kind, {})
                 row = self.class_table.rowCount()
                 self.class_table.insertRow(row)
-                self.class_table.setRowHeight(row, 40)
+                self.class_table.setRowHeight(row, TABLE_ROW_HEIGHT)
                 values = [
                     st["brand"], st["keyword"], st["engine"], TYPE_LABEL.get(kind, kind),
                     str(count), str(first.get("page", "")),

@@ -19,7 +19,9 @@ from ui_shared import (
     ENGINE_ORDER, browser_summary, danger_button, default_outdir, ghost_button,
     logs_dir, make_divider, primary_button, remember_good_proxy,
 )
-from ui_theme import DIALOG_GAP, DIALOG_MARGINS, LINK, plain, repolish
+from ui_theme import (
+    BUTTON_HEIGHT_SMALL, CARD_MARGINS, DIALOG_GAP, DIALOG_MARGINS, FONT_BODY, LINK, plain, repolish,
+)
 from core.config import ENGINE_LABEL
 
 
@@ -89,7 +91,7 @@ class KeywordDialog(QDialog):
         card.setObjectName("Panel")
         card.setAttribute(Qt.WA_StyledBackground, True)
         form = QGridLayout(card)
-        form.setContentsMargins(16, 16, 16, 16)
+        form.setContentsMargins(*CARD_MARGINS)
         form.setHorizontalSpacing(10)
         form.setVerticalSpacing(10)
 
@@ -185,7 +187,7 @@ class BrandDialog(QDialog):
         card.setObjectName("Panel")
         card.setAttribute(Qt.WA_StyledBackground, True)
         form = QGridLayout(card)
-        form.setContentsMargins(16, 16, 16, 16)
+        form.setContentsMargins(*CARD_MARGINS)
         form.setHorizontalSpacing(10)
         form.setVerticalSpacing(10)
         self.name_edit = QLineEdit(str((self.existing or {}).get("brand", "")))
@@ -262,7 +264,7 @@ class BrandRenameDialog(QDialog):
         card.setObjectName("Panel")
         card.setAttribute(Qt.WA_StyledBackground, True)
         form = QGridLayout(card)
-        form.setContentsMargins(16, 16, 16, 16)
+        form.setContentsMargins(*CARD_MARGINS)
         form.setHorizontalSpacing(10)
         form.setVerticalSpacing(10)
         old_label = QLabel("原品牌")
@@ -358,7 +360,7 @@ class ImportDialog(QDialog):
         card.setObjectName("Panel")
         card.setAttribute(Qt.WA_StyledBackground, True)
         body = QVBoxLayout(card)
-        body.setContentsMargins(14, 14, 14, 14)
+        body.setContentsMargins(*CARD_MARGINS)
         body.setSpacing(9)
 
         brand_row = QHBoxLayout()
@@ -394,7 +396,7 @@ class ImportDialog(QDialog):
         choose = ghost_button("选择 Excel / CSV / TXT")
         choose.clicked.connect(self._choose_file)
         self.file_label = QLabel("也可以直接选择表格文件")
-        self.file_label.setObjectName("Muted")
+        self.file_label.setObjectName("Caption")
         file_row.addWidget(choose)
         file_row.addWidget(self.file_label, 1)
         validate = primary_button("校验数据")
@@ -669,7 +671,7 @@ class QueryConfigDialog(QDialog):
             proxy_grid.addWidget(edit, row, 1)
             test = ghost_button("测试")
             test.setFixedWidth(52)
-            test.setFixedHeight(28)
+            test.setFixedHeight(BUTTON_HEIGHT_SMALL)
             test.clicked.connect(lambda _=False, n=name: self._test_proxy(n))
             self.proxy_buttons[name] = test
             proxy_grid.addWidget(test, row, 2)
@@ -845,7 +847,7 @@ class AboutDialog(QDialog):
             fields.addWidget(key, row, 0)
             fields.addWidget(val, row, 1)
 
-        link_style = f"font-size:12px;color:{LINK};text-decoration:none;"
+        link_style = f"font-size:{FONT_BODY}px;color:{LINK};text-decoration:none;"
         add_row(0, "作者", APP_AUTHOR)
         add_row(1, "GitHub", f'<a href="{APP_GITHUB_URL}" style="{link_style}">{APP_GITHUB_HANDLE}</a>', True)
         add_row(2, "地址", f'<a href="{APP_GITHUB_URL}" style="{link_style}">{APP_GITHUB_URL}</a>', True)
