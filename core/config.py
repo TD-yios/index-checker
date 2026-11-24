@@ -36,6 +36,10 @@ class JobConfig:
     headless: bool = True
     wait_timeout: int = 25          # 单页加载等待上限（秒）
     captcha_wait: int = 90          # 可见模式下等待人工过验证的时长（秒）
+    captcha_retry: int = 3          # 触发安全验证后，自动重试该页的次数
+    captcha_retry_delay: float = 5.0  # 每次重试前的等待（秒）
+    humanize: bool = True           # 模拟人工：先访问目标页/引擎首页，再在搜索框输入回车
+    warmup_urls: list[str] = field(default_factory=list)  # 搜索前额外逛的页面（可选）
     delay_min: float = 2.0
     delay_max: float = 4.0
     output_dir: str = ""
@@ -69,18 +73,23 @@ class JobConfig:
         cfg.engines = merged
         for key in (
             "max_pages", "results_per_page", "wait_timeout", "captcha_wait",
+            "captcha_retry",
         ):
             if d.get(key) is not None:
                 setattr(cfg, key, int(d[key]))
         for key in (
             "stop_on_hit", "screenshot_on_hit", "screenshot_all_pages",
-            "save_html", "headless",
+            "save_html", "headless", "humanize",
         ):
             if d.get(key) is not None:
                 setattr(cfg, key, bool(d[key]))
-        for key in ("delay_min", "delay_max"):
+        for key in ("delay_min", "delay_max", "captcha_retry_delay"):
             if d.get(key) is not None:
                 setattr(cfg, key, float(d[key]))
+        raw_warm = d.get("warmup_urls")
+        if isinstance(raw_warm, list):
+            cfg.warmup_urls = [str(u).strip() for u in raw_warm
+                               if str(u).strip().startswith("http")]
         cfg.output_dir = str(d.get("output_dir") or "")
         return cfg
 

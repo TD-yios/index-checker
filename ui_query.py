@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QHBoxLayout, QHeaderView, QLabel,
@@ -14,8 +14,12 @@ from PySide6.QtWidgets import (
 
 from core.config import ENGINE_LABEL
 from ui_shared import (
-    TYPE_LABEL, TYPE_ORDER, danger_button, ghost_button, make_page_head,
+    TYPE_LABEL, TYPE_ORDER, danger_button, empty_block, ghost_button, make_page_head,
     open_path, primary_button,
+)
+from ui_theme import (
+    LINK, PAGE_GAP, PAGE_MARGINS, ROW_ERROR_BG, ROW_HIT_BG, TEXT_SUB,
+    bold_font, repolish,
 )
 
 
@@ -33,8 +37,8 @@ class QueryPage(QWidget):
 
     def _build_ui(self) -> None:
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 14)
-        lay.setSpacing(12)
+        lay.setContentsMargins(*PAGE_MARGINS)
+        lay.setSpacing(PAGE_GAP)
 
         self.stop_btn = danger_button("停止")
         self.stop_btn.setEnabled(False)
@@ -63,32 +67,31 @@ class QueryPage(QWidget):
         top.setSpacing(10)
         self.status = QLabel("准备查询")
         self.status.setObjectName("RunStatus")
-        self.status.setStyleSheet("font-size:12px;font-weight:800;color:#8A5A05;")
+        self.status.setProperty("state", "idle")
         top.addWidget(self.status)
         self.run_label = QLabel("")
-        self.run_label.setObjectName("Muted")
+        self.run_label.setObjectName("Caption")
         top.addWidget(self.run_label)
         top.addStretch(1)
         self.count_label = QLabel("0 / 0")
-        self.count_label.setObjectName("Muted")
+        self.count_label.setObjectName("Caption")
         top.addWidget(self.count_label)
         run_lay.addLayout(top)
         self.progress = QProgressBar()
-        self.progress.setFixedHeight(13)
+        self.progress.setFixedHeight(12)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         self.progress.setTextVisible(False)
         run_lay.addWidget(self.progress)
         self.summary = QLabel("等待查询结果。")
-        self.summary.setObjectName("Muted")
-        self.summary.setStyleSheet("font-size:10px;color:#8A94A6;")
+        self.summary.setObjectName("Caption")
         run_lay.addWidget(self.summary)
         lay.addWidget(run_panel)
 
         filter_row = QHBoxLayout()
         filter_row.setSpacing(10)
         filter_title = QLabel("命中类型")
-        filter_title.setObjectName("Muted")
+        filter_title.setObjectName("Caption")
         filter_row.addWidget(filter_title)
         self.type_checks: dict[str, QCheckBox] = {}
         for key, label in TYPE_ORDER:
@@ -99,7 +102,7 @@ class QueryPage(QWidget):
             filter_row.addWidget(cb)
         filter_row.addSpacing(8)
         self.hit_summary = QLabel("命中 0 · 任务 0 · 页面 0")
-        self.hit_summary.setObjectName("Muted")
+        self.hit_summary.setObjectName("Caption")
         filter_row.addWidget(self.hit_summary)
         filter_row.addStretch(1)
         lay.addLayout(filter_row)
@@ -143,6 +146,15 @@ class QueryPage(QWidget):
         self.tabs.addTab(self.log, "运行日志")
         lay.addWidget(self.tabs, 1)
 
+        self.results_hint = empty_block(
+            "还没有查询结果",
+            "勾选关键词后点「开始查询」，命中情况会逐条出现",
+        )
+        self.results_hint.setParent(self.results.viewport())
+        self.results_hint.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.results.viewport().installEventFilter(self)
+        self._sync_results_hint()
+
     @staticmethod
     def _setup_table(table: QTableWidget, widths: list[int]) -> None:
         header = table.horizontalHeader()
@@ -165,13 +177,13 @@ class QueryPage(QWidget):
         self._stopping = False
         self.results.setRowCount(0)
         self.class_table.setRowCount(0)
+        self._sync_results_hint()
         self.log.clear()
         self.tabs.setCurrentWidget(self.results)
         self.progress.setRange(0, self.total_tasks)
         self.progress.setValue(0)
         self.count_label.setText(f"0 / {self.total_tasks}")
-        self.status.setText("准备启动浏览器…")
-        self.status.setStyleSheet("font-size:12px;font-weight:800;color:#8A5A05;")
+        self._set_run("准备启动浏览器…", "busy")
         engine_text = " + ".join(ENGINE_LABEL[n] for n in engines)
         self.run_label.setText(f"{keyword_count} 个关键词 · {brand_count} 个品牌 · {engine_text}")
         self.summary.setText(f"输出目录：{run_dir}")
@@ -184,8 +196,7 @@ class QueryPage(QWidget):
     def mark_stopping(self) -> None:
         self._stopping = True
         self.stop_btn.setEnabled(False)
-        self.status.setText("正在停止…")
-        self.status.setStyleSheet("font-size:12px;font-weight:800;color:#C24A45;")
+        self._set_run("正在停止…", "error")
 
     def handle_event(self, ev: dict[str, Any]) -> None:
         etype = ev.get("type")
@@ -215,10 +226,8 @@ class QueryPage(QWidget):
             completed = min(self.done_tasks, self.progress.maximum())
             self.progress.setValue(completed)
             self.count_label.setText(f"{completed} / {self.progress.maximum()}")
-            self.status.setText("已停止" if self._stopping else "查询完成")
-            self.status.setStyleSheet(
-                "font-size:12px;font-weight:800;color:%s;" % ("#C24A45" if self._stopping else "#1D8F66")
-            )
+            self._set_run("已停止" if self._stopping else "查询完成",
+                          "error" if self._stopping else "ok")
             self.stop_btn.setEnabled(False)
             self.report_btn.setEnabled(bool(self.report_path))
             self.dir_btn.setEnabled(bool(ev.get("outdir")))
@@ -235,16 +244,20 @@ class QueryPage(QWidget):
             completed = min(self.done_tasks, self.progress.maximum())
             self.progress.setValue(completed)
             self.count_label.setText(f"{completed} / {self.progress.maximum()}")
-            self.status.setText("已停止")
-            self.status.setStyleSheet("font-size:12px;font-weight:800;color:#C24A45;")
+            self._set_run("已停止", "error")
             self.stop_btn.setEnabled(False)
             self._append_log("warn", ev.get("message", "已停止"))
         elif etype == "fatal":
-            self.status.setText("启动失败")
-            self.status.setStyleSheet("font-size:12px;font-weight:800;color:#C24A45;")
+            self._set_run("启动失败", "error")
             self.stop_btn.setEnabled(False)
             self._append_log("error", ev.get("message", "未知错误"))
             self.summary.setText(ev.get("message", ""))
+
+    def _set_run(self, text: str, state: str = "idle") -> None:
+        """运行状态文字统一走 RunStatus[state]，不在各处拼颜色。"""
+        self.status.setText(text)
+        self.status.setProperty("state", state)
+        repolish(self.status)
 
     def _append_log(self, level: str, message: str) -> None:
         if not message:
@@ -276,6 +289,17 @@ class QueryPage(QWidget):
         self._render_class()
         self._update_hit_summary()
 
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.results.viewport() and event.type() == QEvent.Resize:
+            self._sync_results_hint()
+        return super().eventFilter(obj, event)
+
+    def _sync_results_hint(self) -> None:
+        if not hasattr(self, "results_hint"):
+            return
+        self.results_hint.setGeometry(self.results.viewport().rect())
+        self.results_hint.setVisible(self.results.rowCount() == 0)
+
     def _render_results(self) -> None:
         self.results.setRowCount(0)
         selected_types = {k for k, cb in self.type_checks.items() if cb.isChecked()}
@@ -304,22 +328,21 @@ class QueryPage(QWidget):
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(str(value))
                 if col == 2:
-                    item.setForeground(QColor("#5A6B8A"))
+                    item.setForeground(QColor(TEXT_SUB))
                 if col == 1:
-                    font = QFont("Microsoft YaHei UI", 9)
-                    font.setBold(True)
-                    item.setFont(font)
+                    item.setFont(bold_font())
                 if col == 8 and ev.get("screenshot"):
                     item.setData(Qt.UserRole, ev.get("screenshot"))
                     item.setToolTip(Path(ev.get("screenshot") or "").name)
-                    item.setForeground(QColor("#9A660F"))
+                    item.setForeground(QColor(LINK))
                 self.results.setItem(row, col, item)
             if hits:
                 for col in range(self.results.columnCount()):
-                    self.results.item(row, col).setBackground(QColor("#F3FBF7"))
+                    self.results.item(row, col).setBackground(QColor(ROW_HIT_BG))
             elif status in ("captcha", "network_error", "error"):
                 for col in range(self.results.columnCount()):
-                    self.results.item(row, col).setBackground(QColor("#FFF6F5"))
+                    self.results.item(row, col).setBackground(QColor(ROW_ERROR_BG))
+        self._sync_results_hint()
 
     def _render_class(self) -> None:
         self.class_table.setRowCount(0)
@@ -343,8 +366,7 @@ class QueryPage(QWidget):
                     item = QTableWidgetItem(str(value))
                     item.setToolTip(str(value))
                     if col == 3:
-                        item.setForeground(QColor({"brand": "#A96A07", "card": "#3E68D8",
-                                                    "ad": "#C24A45", "organic": "#1D8F66"}.get(kind, "#475467")))
+                        item.setForeground(QColor(TYPE_TEXT_COLOR.get(kind, TEXT_SUB)))
                     self.class_table.setItem(row, col, item)
 
     def _update_hit_summary(self) -> None:

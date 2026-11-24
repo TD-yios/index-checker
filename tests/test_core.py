@@ -6,6 +6,7 @@ from pathlib import Path
 
 from core.library import KeywordLibrary, normalize_target_url
 from core.proxy import normalize_proxy
+from core.config import JobConfig
 from core.engines import (
     ResultItem, calc_global_rank, decode_wrapped_url, get_engine, judge_hit,
 )
@@ -63,6 +64,53 @@ class LibraryTests(unittest.TestCase):
         )
         self.assertEqual(len(parsed), 1)
         self.assertEqual(parsed[0]["check"], "valid")
+
+    def test_brand_url_inherited_by_one_line_import(self) -> None:
+        self.library.upsert_brand("品牌A", "a.example.com")
+        rows = self.library.parse_import_text(
+            "品牌,关键词\n词1\n词2\n词1\n", brand="品牌A"
+        )
+        self.assertEqual([r["check"] for r in rows], ["valid", "valid", "duplicate"])
+        self.assertEqual(rows[0]["target_url"], "https://a.example.com/")
+        self.assertEqual(self.library.import_valid(rows), 2)
+        records = self.library.all()
+        self.assertEqual({r["target_domain"] for r in records}, {"a.example.com"})
+
+    def test_two_column_import_uses_brand_url(self) -> None:
+        self.library.upsert_brand("品牌B", "https://b.example.com")
+        rows = self.library.parse_import_text("品牌B,词1\n")
+        self.assertEqual(rows[0]["check"], "valid")
+        self.assertEqual(rows[0]["target_url"], "https://b.example.com/")
+
+    def test_keyword_without_brand_url_is_invalid(self) -> None:
+        rows = self.library.parse_import_text("孤立词\n")
+        self.assertEqual(rows[0]["check"], "invalid")
+        with self.assertRaises(ValueError):
+            self.library.add("未登记品牌", "词1")
+        with self.assertRaises(ValueError):
+            self.library.add("未登记品牌", "词1", "")
+
+    def test_update_brand_url_syncs_inherited_keywords(self) -> None:
+        self.library.upsert_brand("品牌A", "https://a.example.com")
+        inherited = self.library.add("品牌A", "词1")
+        self.assertEqual(inherited["target_url"], "https://a.example.com/")
+        overridden = self.library.add("品牌A", "词2", "https://c.example.com")
+        self.library.upsert_brand("品牌A", "https://d.example.com")
+        self.assertEqual(self.library.get(inherited["id"])["target_url"], "https://d.example.com/")
+        self.assertEqual(self.library.get(overridden["id"])["target_url"], "https://c.example.com/")
+
+    def test_rename_brand_moves_brand_url(self) -> None:
+        self.library.upsert_brand("旧品牌", "https://old.example.com")
+        self.library.add("旧品牌", "词1")
+        self.library.rename_brand("旧品牌", "新品牌")
+        self.assertEqual(self.library.brand_url("新品牌"), "https://old.example.com/")
+        self.assertIsNone(self.library.get_brand("旧品牌"))
+
+    def test_rename_empty_brand(self) -> None:
+        self.library.upsert_brand("空品牌", "https://empty.example.com")
+        moved, merged = self.library.rename_brand("空品牌", "空品牌2")
+        self.assertEqual((moved, merged), (0, 0))
+        self.assertEqual(self.library.brand_url("空品牌2"), "https://empty.example.com/")
 
 
 class EngineTests(unittest.TestCase):
@@ -133,6 +181,34 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(normalize_target_url("example.com"), "https://example.com/")
         with self.assertRaises(ValueError):
             normalize_target_url("ftp://example.com")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_captcha_retry_defaults(self) -> None:
+        cfg = JobConfig.from_dict({})
+        self.assertEqual(cfg.captcha_retry, 3)
+        self.assertEqual(cfg.captcha_retry_delay, 5.0)
+
+    def test_captcha_retry_from_dict(self) -> None:
+        cfg = JobConfig.from_dict({"captcha_retry": 0, "captcha_retry_delay": 8})
+        self.assertEqual(cfg.captcha_retry, 0)
+        self.assertEqual(cfg.captcha_retry_delay, 8.0)
+
+    def test_humanize_defaults_and_override(self) -> None:
+        cfg = JobConfig.from_dict({})
+        self.assertTrue(cfg.humanize)
+        self.assertEqual(cfg.warmup_urls, [])
+        cfg = JobConfig.from_dict({"humanize": False,
+                                   "warmup_urls": ["https://example.com/", "bad-value", " "]})
+        self.assertFalse(cfg.humanize)
+        self.assertEqual(cfg.warmup_urls, ["https://example.com/"])
+
+    def test_every_engine_has_homepage_and_search_box(self) -> None:
+        from core.engines import ENGINES
+        for name, engine in ENGINES.items():
+            self.assertTrue(engine.home_url.startswith("https://"), name)
+            self.assertTrue(engine.search_inputs, name)
+            self.assertTrue(engine.wait_selector, name)
 
 
 class ReportTests(unittest.TestCase):

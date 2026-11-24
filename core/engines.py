@@ -362,6 +362,10 @@ class BaseEngine:
     label = ""
     wait_selector = ""
     page_size = 10
+    home_url = ""                 # 引擎首页，拟人搜索从这里进
+    search_inputs: tuple[str, ...] = ()   # 首页搜索框候选选择器
+    human_typing = True           # 首页搜索框能否直接输入（头条首页会跳到资讯站，改为直接开结果页）
+    search_url_tokens: tuple[str, ...] = ()   # 结果页 URL 特征，用来确认“确实进了结果页”
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
         raise NotImplementedError
@@ -415,6 +419,9 @@ class BaiduEngine(BaseEngine):
     name = "baidu"
     label = "百度"
     wait_selector = "#content_left"
+    home_url = "https://www.baidu.com/"
+    search_inputs = ("#chat-textarea", "#kw")   # 新版首页是 AI 搜索框，回车仍会进经典结果页
+    search_url_tokens = ("/s?",)
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
         q = urllib.parse.quote(keyword)
@@ -437,6 +444,9 @@ class BingEngine(BaseEngine):
     name = "bing"
     label = "必应"
     wait_selector = "#b_results"
+    home_url = "https://cn.bing.com/"
+    search_inputs = ("#sb_form_q", "input[name=\"q\"]")
+    search_url_tokens = ("/search?",)
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
         q = urllib.parse.quote(keyword)
@@ -459,6 +469,9 @@ class GoogleEngine(BaseEngine):
     name = "google"
     label = "谷歌"
     wait_selector = "#search, #rso"
+    home_url = "https://www.google.com/"
+    search_inputs = ("textarea[name=\"q\"]", "input[name=\"q\"]")
+    search_url_tokens = ("/search?",)
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
         q = urllib.parse.quote(keyword)
@@ -483,6 +496,10 @@ class ToutiaoEngine(BaseEngine):
     name = "toutiao"
     label = "头条搜索"
     wait_selector = "div.text-xl"
+    home_url = "https://so.toutiao.com/"
+    search_inputs = ("input[placeholder*=\"搜索\"]", "input[type=\"search\"]", "input.search-input")
+    search_url_tokens = ("/search?",)
+    human_typing = False   # so.toutiao.com 会跳到 www.toutiao.com 资讯首页，搜索框不落到搜索结果
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
         q = urllib.parse.quote(keyword)

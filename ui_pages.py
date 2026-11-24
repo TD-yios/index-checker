@@ -11,7 +11,11 @@ from PySide6.QtWidgets import (
 )
 
 from ui_shared import (
-    StatStrip, ghost_button, link_button, make_page_head, open_path, primary_button,
+    StatStrip, empty_block, ghost_button, link_button, make_page_head, open_path, primary_button,
+)
+from ui_theme import (
+    PAGE_GAP, PAGE_MARGINS, TEXT_SUB, WARNING,
+    bold_font, plain,
 )
 
 
@@ -21,10 +25,10 @@ def _panel(title: str, subtitle: str = "") -> tuple[QWidget, QVBoxLayout, QHBoxL
     panel.setAttribute(Qt.WA_StyledBackground, True)
     v = QVBoxLayout(panel)
     v.setContentsMargins(16, 14, 16, 12)
-    v.setSpacing(10)
+    v.setSpacing(12)
     top = QHBoxLayout()
     title_label = QLabel(title)
-    title_label.setStyleSheet("font-size:13px;font-weight:800;color:#252C3B;background:transparent;")
+    title_label.setObjectName("SectionTitle")
     top.addWidget(title_label)
     if subtitle:
         sub = QLabel(subtitle)
@@ -45,8 +49,8 @@ class DashboardPage(QWidget):
 
     def _build_ui(self) -> None:
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 14)
-        lay.setSpacing(12)
+        lay.setContentsMargins(*PAGE_MARGINS)
+        lay.setSpacing(PAGE_GAP)
 
         self.import_btn = ghost_button("导入关键词")
         self.import_btn.clicked.connect(lambda: self.main.library_page.open_import())
@@ -92,10 +96,13 @@ class DashboardPage(QWidget):
         self.pending_table.setColumnWidth(1, 130)
         self.pending_table.setColumnWidth(3, 66)
         left_lay.addWidget(self.pending_table, 1)
-        self.pending_empty = QLabel("没有待查关键词，全部处理完了。")
-        self.pending_empty.setObjectName("PageSub")
-        self.pending_empty.setAlignment(Qt.AlignCenter)
-        left_lay.addWidget(self.pending_empty)
+        self.pending_empty = empty_block(
+            "没有待查关键词",
+            "所有关键词都查过了。想复查某几条，去关键词库把它们的状态改成待查。",
+            "去关键词库",
+            lambda: self.main.switch_page("library"),
+        )
+        left_lay.addWidget(self.pending_empty, 1)
         body.addWidget(left, 3)
 
         right, right_lay, right_top = _panel("最近报告", "查询结束后可直接打开")
@@ -106,16 +113,16 @@ class DashboardPage(QWidget):
         self.report_list.setSpacing(6)
         right_lay.addLayout(self.report_list)
         right_lay.addStretch(1)
-        self.report_empty = QLabel("还没有报告，先跑一次查询。")
-        self.report_empty.setObjectName("PageSub")
-        self.report_empty.setWordWrap(True)
-        right_lay.addWidget(self.report_empty)
+        self.report_empty = empty_block(
+            "还没有报告",
+            "跑一次查询后，最近几份报告会列在这里。",
+        )
+        right_lay.addWidget(self.report_empty, 3)
         body.addWidget(right, 2)
         lay.addLayout(body, 1)
 
         self.bottom_note = QLabel("")
-        self.bottom_note.setObjectName("Muted")
-        self.bottom_note.setStyleSheet("font-size:10px;color:#98A2B3;")
+        self.bottom_note.setObjectName("Caption")
         lay.addWidget(self.bottom_note)
 
     def refresh(self) -> None:
@@ -154,13 +161,11 @@ class DashboardPage(QWidget):
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(str(value))
                 if col == 1:
-                    font = QFont("Microsoft YaHei UI", 9)
-                    font.setBold(True)
-                    item.setFont(font)
+                    item.setFont(bold_font())
                 if col == 2:
-                    item.setForeground(QColor("#5A6B8A"))
+                    item.setForeground(QColor(TEXT_SUB))
                 if col == 3:
-                    item.setForeground(QColor("#A96A07"))
+                    item.setForeground(QColor(WARNING))
                 self.pending_table.setItem(row, col, item)
         self.pending_table.setVisible(bool(shown))
         self.pending_empty.setVisible(not shown)
@@ -174,16 +179,16 @@ class DashboardPage(QWidget):
         self.report_empty.setVisible(not entries)
         for entry in entries:
             row = QWidget()
-            row.setStyleSheet("background:transparent;")
+            plain(row)
             h = QHBoxLayout(row)
             h.setContentsMargins(0, 4, 0, 4)
             h.setSpacing(8)
             name = QLabel(entry["dir"].name)
-            name.setStyleSheet("font-size:11px;font-weight:700;color:#344054;background:transparent;")
+            name.setObjectName("ValueStrong")
             name.setToolTip(str(entry["report"]))
             h.addWidget(name, 1)
             date = QLabel(entry["mtime"].strftime("%m-%d %H:%M"))
-            date.setObjectName("Muted")
+            date.setObjectName("Meta")
             h.addWidget(date)
             btn = link_button("打开")
             btn.clicked.connect(lambda _=False, p=entry["report"]: open_path(p))
@@ -206,8 +211,8 @@ class ReportsPage(QWidget):
 
     def _build_ui(self) -> None:
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 18, 24, 14)
-        lay.setSpacing(12)
+        lay.setContentsMargins(*PAGE_MARGINS)
+        lay.setSpacing(PAGE_GAP)
         self.refresh_btn = ghost_button("刷新")
         self.refresh_btn.clicked.connect(self.refresh)
         self.dir_btn = ghost_button("打开输出目录")
@@ -241,15 +246,18 @@ class ReportsPage(QWidget):
             self.table.setColumnWidth(col, width)
         hh.setSectionResizeMode(4, QHeaderView.Stretch)
         v.addWidget(self.table, 1)
-        self.empty = QLabel("还没有报告。关键词库中勾选关键词并执行查询后，报告会出现在这里。")
-        self.empty.setObjectName("PageSub")
-        self.empty.setAlignment(Qt.AlignCenter)
-        v.addWidget(self.empty)
+        self.empty = empty_block(
+            "还没有报告",
+            "关键词库中勾选关键词并执行查询后，报告会出现在这里。",
+            "去关键词库",
+            lambda: self.main.switch_page("library"),
+            primary=True,
+        )
+        v.addWidget(self.empty, 1)
         lay.addWidget(self.panel, 1)
 
         self.footer = QLabel("")
-        self.footer.setObjectName("Muted")
-        self.footer.setStyleSheet("font-size:10px;color:#98A2B3;")
+        self.footer.setObjectName("Caption")
         lay.addWidget(self.footer)
 
     def refresh(self) -> None:
@@ -270,10 +278,10 @@ class ReportsPage(QWidget):
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(str(value))
                 if col == 2:
-                    item.setForeground(QColor("#5A6B8A"))
+                    item.setForeground(QColor(TEXT_SUB))
                 self.table.setItem(row, col, item)
             action = QWidget()
-            action.setStyleSheet("background:transparent;")
+            plain(action)
             h = QHBoxLayout(action)
             h.setContentsMargins(0, 0, 4, 0)
             h.setSpacing(6)

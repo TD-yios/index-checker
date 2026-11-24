@@ -33,7 +33,7 @@ from ui_query import QueryPage
 from ui_shared import (
     APP_VERSION, ENGINE_ORDER, RunLogger, RunnerThread, STYLE, SingleInstance,
     app_data_dir, browser_summary, default_outdir, link_button, load_query_settings,
-    logs_dir, save_query_settings,
+    logs_dir, make_divider, save_query_settings,
 )
 
 APP_NAME = "收录查询工具"
@@ -101,12 +101,9 @@ class MainWindow(QMainWindow):
         brand_row = QHBoxLayout()
         brand_row.setSpacing(9)
         mark = QLabel("收")
+        mark.setObjectName("BrandMark")
         mark.setFixedSize(36, 36)
         mark.setAlignment(Qt.AlignCenter)
-        mark.setStyleSheet(
-            "background:#F4A621;color:#FFFFFF;border-radius:10px;"
-            "font-size:17px;font-weight:900;"
-        )
         brand_row.addWidget(mark)
         brand_text = QVBoxLayout()
         brand_text.setSpacing(0)
@@ -121,9 +118,7 @@ class MainWindow(QMainWindow):
         side_lay.addSpacing(28)
 
         section = QLabel("工作")
-        section.setStyleSheet(
-            "font-size:9px;font-weight:800;color:#B4770B;letter-spacing:1px;padding-left:6px;"
-        )
+        section.setObjectName("NavSection")
         side_lay.addWidget(section)
         side_lay.addSpacing(6)
 
@@ -148,26 +143,23 @@ class MainWindow(QMainWindow):
 
         side_lay.addStretch(1)
 
-        line = QWidget()
-        line.setFixedHeight(1)
-        line.setStyleSheet("background:#EEF1F5;")
+        line = make_divider()
         side_lay.addWidget(line)
         side_lay.addSpacing(10)
         self.side_run = QLabel("当前没有查询")
-        self.side_run.setObjectName("Muted")
+        self.side_run.setObjectName("Caption")
         self.side_run.setWordWrap(True)
         side_lay.addWidget(self.side_run)
-        side_lay.addSpacing(5)
+        side_lay.addSpacing(4)
         side_browser = QLabel(browser_summary())
-        side_browser.setObjectName("Muted")
+        side_browser.setObjectName("Caption")
         side_browser.setWordWrap(True)
-        side_browser.setStyleSheet("font-size:9px;color:#98A2B3;background:transparent;")
         side_lay.addWidget(side_browser)
-        side_lay.addSpacing(7)
+        side_lay.addSpacing(6)
         local = QLabel("本地运行 · 不上传关键词")
-        local.setStyleSheet("font-size:9px;color:#B6BFCC;background:transparent;")
+        local.setObjectName("Faint")
         side_lay.addWidget(local)
-        side_lay.addSpacing(7)
+        side_lay.addSpacing(6)
 
         about_row = QHBoxLayout()
         about_row.setSpacing(6)
@@ -177,7 +169,7 @@ class MainWindow(QMainWindow):
         about_row.addWidget(about)
         about_row.addStretch(1)
         version = QLabel(f"v{APP_VERSION}")
-        version.setStyleSheet("font-size:9px;color:#B6BFCC;background:transparent;")
+        version.setObjectName("Faint")
         about_row.addWidget(version)
         side_lay.addLayout(about_row)
 
@@ -384,6 +376,12 @@ class MainWindow(QMainWindow):
             }
             for n in ENGINE_ORDER
         }
+        warmup_raw = str(values.get("warmup") or "")
+        warmup_urls = [
+            u for u in (x.strip() for x in warmup_raw.replace("，", ",").replace("；", ",").split(","))
+            if u.startswith("http")
+        ]
+        delay_avg = float(values.get("delay") or 2.0)
         cfg = JobConfig(
             tasks=tasks,
             engines=engines,
@@ -391,8 +389,11 @@ class MainWindow(QMainWindow):
             stop_on_hit=bool(values.get("stop_on_hit", True)),
             screenshot_all_pages=bool(values.get("screenshot_all", False)),
             headless=bool(values.get("headless", True)),
-            delay_min=float(values.get("delay") or 2.0),
-            delay_max=float(values.get("delay") or 2.0),
+            delay_min=delay_avg * 0.7,
+            delay_max=delay_avg * 1.5,
+            captcha_retry=int(values.get("captcha_retry", 3) or 0),
+            humanize=bool(values.get("humanize", True)),
+            warmup_urls=warmup_urls,
             output_dir=str(run_dir),
         )
         errs = cfg.validate()

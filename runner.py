@@ -43,6 +43,10 @@ def load_config(args) -> JobConfig:
         data["engines"] = engines
     if args.pages:
         data["max_pages"] = args.pages
+    if args.captcha_retry is not None:
+        data["captcha_retry"] = args.captcha_retry
+    if args.humanize is not None:
+        data["humanize"] = args.humanize
     if args.outdir:
         data["output_dir"] = args.outdir
     if args.visible:
@@ -59,12 +63,15 @@ def main() -> int:
         except Exception:
             pass
 
-    parser = argparse.ArgumentParser(description="百度/谷歌/必应收录查询引擎")
+    parser = argparse.ArgumentParser(description="百度/谷歌/必应/头条搜索收录查询引擎")
     parser.add_argument("--config", help="JSON 配置文件路径")
     parser.add_argument("--keywords", help="关键词，逗号分隔")
     parser.add_argument("--domain", help="目标域名")
     parser.add_argument("--engines", help="引擎，逗号分隔：baidu,bing,google,toutiao")
     parser.add_argument("--pages", type=int, help="翻页次数")
+    parser.add_argument("--captcha-retry", type=int, help="触发安全验证后自动重试次数")
+    parser.add_argument("--no-humanize", dest="humanize", action="store_false", default=None,
+                        help="关闭模拟人工搜索（直接打开搜索结果页）")
     parser.add_argument("--outdir", help="输出目录")
     parser.add_argument("--stopfile", help="停止标记文件路径，出现该文件后优雅退出")
     parser.add_argument("--visible", action="store_true", help="显示浏览器窗口")

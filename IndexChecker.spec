@@ -5,7 +5,7 @@ a = Analysis(
     ['app.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets/app.ico', 'assets')],
+    datas=[('assets/app.ico', 'assets'), ('assets/check.png', 'assets')],
     hiddenimports=['core.checker', 'core.report', 'core.browser', 'core.library', 'core.proxy', 'runner'],
     hookspath=[],
     hooksconfig={},

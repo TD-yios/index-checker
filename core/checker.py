@@ -102,6 +102,7 @@ class BrowserSession:
         self._pw = None
         self.ctx = None
         self.page = None
+        self._visited_target = ""
 
     def start(self) -> None:
         from playwright.sync_api import sync_playwright
@@ -166,8 +167,122 @@ class BrowserSession:
             except Exception:
                 continue
 
-    def navigate_search(self, keyword: str, page_no: int, per_page: int) -> str:
+    # ---------- 拟人化：先逛再搜，降低触发安全验证的概率 ----------
+    def _dwell(self, low: float, high: float) -> None:
+        self.page.wait_for_timeout(int(random.uniform(low, high) * 1000))
+
+    def _safe_goto(self, url: str, timeout_s: float = 20.0) -> bool:
+        if not url:
+            return False
+        try:
+            self.page.goto(url, wait_until="domcontentloaded",
+                           timeout=int(min(self.cfg.wait_timeout, timeout_s) * 1000))
+            return True
+        except Exception:
+            return False
+
+    def visit_target(self, url: str) -> None:
+        """先看一眼自己的站点再回搜索引擎，像真人一样带上来路。"""
+        if not self.cfg.humanize or not url:
+            return
+        key = url.rstrip("/")
+        if key == self._visited_target:
+            return
+        if self._safe_goto(url):
+            self._visited_target = key
+            self._dwell(1.5, 3.5)
+
+    def warm_up(self) -> None:
+        """会话刚启动时先逛一逛：预热网址（可选）→ 引擎首页。"""
+        if not self.cfg.humanize:
+            return
+        for url in self.cfg.warmup_urls:
+            if self._safe_goto(url):
+                self._dwell(1.5, 3.5)
+        if self.engine.home_url and self._safe_goto(self.engine.home_url):
+            self._dwell(1.2, 2.6)
+
+    def _pick_search_input(self):
+        """优先用引擎指定的搜索框；新版页面常把可见框换成 textarea，退化为“最大的可见输入框”。"""
+        for sel in self.engine.search_inputs:
+            try:
+                el = self.page.query_selector(sel)
+            except Exception:
+                el = None
+            if not el:
+                continue
+            try:
+                if el.is_visible():
+                    return el
+            except Exception:
+                continue
+        try:
+            candidates = self.page.query_selector_all(
+                'textarea, input[type="text"], input[type="search"], input:not([type])')
+        except Exception:
+            candidates = []
+        best, best_area = None, 0.0
+        for el in candidates:
+            try:
+                if not el.is_visible():
+                    continue
+                box = el.bounding_box() or {}
+                area = float(box.get("width", 0)) * float(box.get("height", 0))
+            except Exception:
+                continue
+            if area > best_area:
+                best, best_area = el, area
+        return best
+
+    def human_search(self, keyword: str, target_url: str = "") -> bool:
+        """从首页搜索框逐字输入关键词再回车，返回是否成功提交搜索。"""
+        if not self.cfg.humanize:
+            return False
+        home = self.engine.home_url
+        if not home or not self.engine.human_typing:
+            return False
+        self.visit_target(target_url)
+        if self.page.url.rstrip("/") != home.rstrip("/"):
+            if not self._safe_goto(home):
+                return False
+            self._dwell(0.8, 1.6)
+        el = self._pick_search_input()
+        if not el:
+            return False
+        try:
+            el.click(timeout=5000)
+            self._dwell(0.25, 0.6)
+            try:
+                el.fill("")
+            except Exception:
+                pass
+            el.type(keyword, delay=random.uniform(70, 140))
+            try:
+                if (el.input_value() or "").strip() != keyword.strip():
+                    el.fill(keyword)   # 输入法/中文兜底：直接填入
+            except Exception:
+                pass
+            self._dwell(0.3, 0.8)
+            el.press("Enter")
+        except Exception:
+            return False
+        try:
+            self.page.wait_for_selector(self.engine.wait_selector,
+                                        timeout=self.cfg.wait_timeout * 1000)
+        except Exception:
+            pass
+        url = (self.page.url or "").lower()
+        tokens = self.engine.search_url_tokens
+        if tokens and not any(t in url for t in tokens):
+            return False   # 没进结果页（可能落到 AI 对话页），交给调用方回退到直连
+        return url.rstrip("/") != self.engine.home_url.rstrip("/").lower()
+
+    def navigate_search(self, keyword: str, page_no: int, per_page: int,
+                        target_url: str = "") -> str:
         """打开指定搜索结果页。头条的翻页依赖首屏 search_id，改用“下一页”链接。"""
+        if page_no == 1 and per_page == self.engine.page_size and self.cfg.humanize:
+            if self.human_search(keyword, target_url):
+                return self.page.url
         if self.name == "toutiao" and page_no > 1:
             next_link = self.page.get_by_text("下一页", exact=True)
             if next_link.count() == 0:
@@ -180,6 +295,18 @@ class BrowserSession:
         url = self.engine.build_url(keyword, page_no, per_page)
         self.page.goto(url, timeout=self.cfg.wait_timeout * 1000, wait_until="domcontentloaded")
         return self.page.url
+
+    def reopen_page(self, keyword: str, page_no: int, per_page: int,
+                    target_url: str = "") -> str:
+        """会话重启后回到刚才那一页：头条翻页依赖首屏 search_id，要从第 1 页重点过去。"""
+        if self.name == "toutiao" and page_no > 1:
+            if not self.navigate_search(keyword, 1, per_page, target_url):
+                return ""
+            for p in range(2, page_no + 1):
+                if not self.navigate_search(keyword, p, per_page):
+                    return ""
+            return self.page.url
+        return self.navigate_search(keyword, page_no, per_page, target_url)
 
     def resolve_url(self, url: str) -> str:
         """解析百度等跳转链接的真实落地地址（不跟随完整页面内容）。"""
@@ -295,6 +422,17 @@ def _wait_manual_verify(sess: BrowserSession, cfg: JobConfig) -> bool:
     return False
 
 
+def _wait_page_ready(sess: BrowserSession, cfg: JobConfig) -> None:
+    """等结果容器出现、关掉 Cookie 弹窗；失败不抛异常，交给后面的解析。"""
+    try:
+        sess.page.wait_for_selector(sess.engine.wait_selector,
+                                    timeout=cfg.wait_timeout * 1000 // 2)
+    except Exception:
+        pass
+    sess.page.wait_for_timeout(1200)
+    sess.dismiss_overlays()
+
+
 def _job_tasks(cfg: JobConfig) -> list[dict[str, Any]]:
     if cfg.tasks:
         tasks: list[dict[str, Any]] = []
@@ -386,9 +524,18 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                 emit({"type": "progress", "done": done, "total": total_tasks})
             continue
 
+        if cfg.humanize:
+            try:
+                emit({"type": "log", "level": "info",
+                      "message": f"[{label}] 预热：先访问首页{'和预热网址' if cfg.warmup_urls else ''}…"})
+                sess.warm_up()
+            except Exception as exc:
+                emit({"type": "log", "level": "warn", "message": f"[{label}] 预热失败，忽略：{exc}"})
+
         try:
+            sess_ok = True
             for task in tasks:
-                if stop_flag and stop_flag():
+                if not sess_ok or (stop_flag and stop_flag()):
                     break
                 kw = task["keyword"]
                 brand = task["brand"]
@@ -419,37 +566,72 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                     message = ""
                     items: list[ResultItem] = []
                     organic_on_page = 0
+                    attempt = 0
                     shot = None
                     try:
-                        navigated = sess.navigate_search(kw, page_no, cfg.results_per_page)
+                        navigated = sess.navigate_search(kw, page_no, cfg.results_per_page, target_url)
                         url = sess.page.url
                         if not navigated:
                             status = "no_results"
                             message = "已到末页（没有找到“下一页”入口）"
                         else:
-                            try:
-                                sess.page.wait_for_selector(sess.engine.wait_selector,
-                                                            timeout=cfg.wait_timeout * 1000 // 2)
-                            except Exception:
-                                pass
-                            sess.page.wait_for_timeout(1200)
-                            sess.dismiss_overlays()
-
+                            _wait_page_ready(sess, cfg)
                             reason = sess.blocked_reason(url)
-                            if reason:
+                            retries = max(0, int(cfg.captcha_retry))
+                            # 可见模式下先等人工过验证，避免把用户正在操作的窗口关掉
+                            if reason and not cfg.headless and cfg.captcha_wait > 0:
+                                if _wait_manual_verify(sess, cfg):
+                                    reason = ""
+                            # 仍被拦：关掉这个引擎的浏览器会话，重启后重新打开该页
+                            while reason and attempt < retries and status == "ok":
+                                attempt += 1
+                                wait_s = max(0.0, float(cfg.captcha_retry_delay)) + random.uniform(0.5, 1.5)
+                                emit({"type": "log", "level": "warn",
+                                      "message": f"[{label}] {kw} · 第 {page_no} 页遇到{reason}；"
+                                                 f"{wait_s:.1f}s 后关闭浏览器会话并重启（{attempt}/{retries}）"})
+                                sess.page.wait_for_timeout(int(wait_s * 1000))
+                                try:
+                                    sess.close()
+                                    sess.start()
+                                except Exception as exc:
+                                    status = "error"
+                                    message = f"浏览器重启失败：{exc}"
+                                    sess_ok = False
+                                    emit({"type": "log", "level": "error",
+                                          "message": f"[{label}] 浏览器重启失败：{exc}"})
+                                    break
+                                emit({"type": "log", "level": "info",
+                                      "message": f"[{label}] 浏览器会话已重启，重新打开第 {page_no} 页"})
+                                try:
+                                    navigated = sess.reopen_page(kw, page_no, cfg.results_per_page,
+                                                                 target_url)
+                                except Exception:
+                                    navigated = False
+                                if not navigated:
+                                    status = "error"
+                                    message = "浏览器重启后未能打开该页"
+                                    break
+                                url = sess.page.url
+                                _wait_page_ready(sess, cfg)
+                                reason = sess.blocked_reason(url)
+                                if not reason:
+                                    emit({"type": "log", "level": "ok",
+                                          "message": f"[{label}] {kw} · 第 {page_no} 页重启浏览器后重试通过"
+                                                     f"（第 {attempt} 次）"})
+                            if status == "ok" and reason:
                                 if _wait_manual_verify(sess, cfg):
                                     reason = ""
                                 else:
                                     status = "captcha"
-                                    message = reason
+                                    message = reason if not attempt else f"{reason}（已重启浏览器重试 {attempt} 次）"
                             if status == "ok":
                                 # 头条页首热榜/聚合卡片可能比自然结果先渲染，
                                 # 第一次只看到非自然卡片时再等一次，避免慢网误报无结果。
-                                for attempt in range(2):
+                                for parse_attempt in range(2):
                                     raw = sess.page.evaluate(sess.engine.extract_js()) or []
                                     items = sess.engine.parse_items(raw)
                                     sess.enrich(items)
-                                    if (sess.name == "toutiao" and attempt == 0
+                                    if (sess.name == "toutiao" and parse_attempt == 0
                                             and not any(i.kind == "organic" for i in items)):
                                         sess.page.wait_for_timeout(1500)
                                         continue
@@ -568,6 +750,8 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
 
                     if status in ("captcha", "network_error", "error"):
                         task_status = {"captcha": "安全验证", "network_error": "网络超时"}.get(status, "页面异常")
+                        if status == "captcha" and attempt:
+                            task_status += f"（已重启浏览器重试 {attempt} 次）"
                         break
                     if hits_this_page and cfg.stop_on_hit and any(h["kind"] == "organic" for h in hits_this_page):
                         break

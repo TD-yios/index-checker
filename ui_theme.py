@@ -1,0 +1,381 @@
+"""界面设计令牌：所有页面、对话框只从这里取颜色、字号和间距。
+
+规范速览
+- 字号只有 6 档：11 辅助 / 12 正文 / 13 小标题 / 15 空态标题 / 20 对话框标题 / 26 页面标题
+- 字重只有 4 档：400 常规 / 600 中等 / 700 半粗 / 800 粗
+- 圆角：6 输入框 / 8 按钮 / 10 卡片
+- 间距：4 / 8 / 12 / 16 / 20 / 24
+- 控件高度：34 标准按钮、28 行内小按钮、40 表格表头、44 表格数据行
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QWidget
+
+# ---------------- 颜色 ----------------
+BG = "#F5F6F8"
+SURFACE = "#FFFFFF"
+SURFACE_SUB = "#FBFCFE"
+SURFACE_ALT = "#F6F8FB"
+BORDER = "#E4E8EF"
+BORDER_SOFT = "#EEF1F5"
+BORDER_STRONG = "#D7DDE8"
+
+TEXT = "#1D2430"
+TEXT_SUB = "#4D596C"
+TEXT_MUTED = "#7C8799"
+TEXT_FAINT = "#A6AFBE"
+
+WHITE = "#FFFFFF"
+PRIMARY = "#F4A621"
+PRIMARY_HOVER = "#FFB534"
+PRIMARY_DISABLED = "#F7D9A5"
+PRIMARY_SOFT = "#FFF6E6"
+PRIMARY_TEXT = "#352405"
+PRIMARY_DARK = "#8A5A05"
+PRIMARY_DISABLED_TEXT = "#8A6A32"
+PRIMARY_SOFT_BORDER = "#F0D6A5"
+PRIMARY_SOFT_HOVER = "#FFF1D6"
+LINK = "#9A660F"
+LINK_DISABLED = "#C2C8D4"
+
+SUCCESS = "#1D8F66"
+SUCCESS_SOFT = "#EAF8F1"
+WARNING = "#A96A07"
+WARNING_SOFT = "#FFF4DE"
+DANGER = "#C24A45"
+DANGER_SOFT = "#FDECEC"
+INFO = "#3E68D8"
+INFO_SOFT = "#EEF3FF"
+GHOST_HOVER_BORDER = "#CBD4E2"
+DISABLED_TEXT = "#B9C1CE"
+DANGER_SURFACE = "#FFFDFD"
+DANGER_HOVER = "#FFF7F6"
+DANGER_BORDER = "#EFD3D0"
+INPUT_SELECT_BG = "#FDE7BE"
+CONSOLE_BG = "#111827"
+CONSOLE_TEXT = "#D1D5DB"
+
+# 命中类型对应的文字色，表格列和标签共用一套
+TYPE_TEXT_COLOR = {"brand": WARNING, "card": INFO, "ad": DANGER, "organic": SUCCESS}
+
+# 表格里的语义底色（命中行 / 异常行 / 选中行）
+ROW_HIT_BG = "#F3FBF7"
+ROW_ERROR_BG = "#FFF6F5"
+ROW_SELECT_BG = "#FFF9EB"
+
+# 品牌标识色板（按品牌顺序循环取用）
+BRAND_PALETTE = ["#F59E0B", "#4F7DF3", "#20AF7B", "#7355C9", "#D9534F", "#0EA5E9"]
+
+# ---------------- 字号 / 字重 ----------------
+FONT_MICRO = 11
+FONT_BODY = 12
+FONT_SECTION = 13
+FONT_EMPTY = 15
+FONT_DIALOG = 20
+FONT_PAGE = 26
+
+WEIGHT_REGULAR = 400
+WEIGHT_MEDIUM = 600
+WEIGHT_SEMI = 700
+WEIGHT_BOLD = 800
+
+# ---------------- 间距 / 尺寸 ----------------
+SPACE_XS = 4
+SPACE_SM = 8
+SPACE_MD = 12
+SPACE_LG = 16
+SPACE_XL = 20
+SPACE_2XL = 24
+
+RADIUS_INPUT = 6
+RADIUS_BUTTON = 8
+RADIUS_CARD = 10
+
+PAGE_MARGINS = (24, 20, 24, 16)
+PAGE_GAP = 14
+CARD_MARGINS = (16, 14, 16, 12)
+DIALOG_MARGINS = (20, 18, 20, 16)
+DIALOG_GAP = 12
+
+BUTTON_HEIGHT = 34
+BUTTON_HEIGHT_SMALL = 28
+NAV_HEIGHT = 40
+TABLE_HEADER_HEIGHT = 40
+TABLE_ROW_HEIGHT = 44
+
+
+def plain(widget: QWidget) -> QWidget:
+    """透明容器：避免子容器被 QWidget 全局底色刷成灰块。"""
+    widget.setObjectName("Plain")
+    return widget
+
+
+def bold_font(size_pt: int = 9) -> QFont:
+    """表格单元格用的加粗字体，与 12px 正文视觉一致。"""
+    font = QFont("Microsoft YaHei UI")
+    font.setPointSize(size_pt)
+    font.setBold(True)
+    return font
+
+
+def repolish(widget: QWidget) -> None:
+    """改了动态属性（state）后需要手动重刷样式。"""
+    style = widget.style()
+    style.unpolish(widget)
+    style.polish(widget)
+    widget.update()
+
+
+def asset_url(name: str) -> str:
+    """资源文件在源码运行与打包 exe 下都能正确解析。"""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return (base / "assets" / name).as_posix()
+
+
+CHECK_ICON = asset_url("check.png")
+
+STYLE = f"""
+* {{ font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }}
+QWidget {{ background: {BG}; color: {TEXT}; font-size: {FONT_BODY}px; }}
+QLabel {{ background: transparent; }}
+QMainWindow {{ background: {BG}; }}
+QDialog {{ background: {BG}; }}
+QWidget#Plain {{ background: transparent; }}
+
+/* ---------- 侧边栏 ---------- */
+QWidget#SideBar {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
+QLabel#BrandMark {{
+    background: {PRIMARY}; color: #FFFFFF; border-radius: 10px;
+    font-size: 17px; font-weight: {WEIGHT_BOLD};
+}}
+QLabel#AboutMark {{
+    background: {PRIMARY}; color: #FFFFFF; border-radius: 18px;
+    font-size: 28px; font-weight: {WEIGHT_BOLD};
+}}
+QLabel#BrandName {{ font-size: 18px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#BrandSub {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; font-weight: {WEIGHT_SEMI}; letter-spacing: 1px; }}
+QLabel#NavSection {{
+    font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI}; color: {PRIMARY_DARK};
+    letter-spacing: 1px; padding-left: 6px;
+}}
+QPushButton#NavButton {{
+    background: transparent; border: none; border-left: 3px solid transparent;
+    text-align: left; padding: 0 0 0 16px; min-height: {NAV_HEIGHT}px;
+    color: {TEXT_MUTED}; font-size: {FONT_BODY}px; font-weight: {WEIGHT_MEDIUM};
+}}
+QPushButton#NavButton:hover {{ background: {SURFACE_SUB}; color: {TEXT_SUB}; }}
+QPushButton#NavButton:checked {{
+    background: {PRIMARY_SOFT}; color: {PRIMARY_DARK}; border-left: 3px solid {PRIMARY}; font-weight: {WEIGHT_SEMI};
+}}
+QWidget#Divider {{ background: {BORDER_SOFT}; }}
+
+/* ---------- 页头 ---------- */
+QLabel#PageTitle {{ font-size: {FONT_PAGE}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#PageSub {{ font-size: {FONT_BODY}px; color: {TEXT_MUTED}; }}
+QLabel#Eyebrow {{
+    font-size: {FONT_MICRO}px; color: {PRIMARY_DARK}; font-weight: {WEIGHT_SEMI};
+    letter-spacing: 1px;
+}}
+QLabel#SectionTitle {{ font-size: {FONT_SECTION}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#DialogTitle {{ font-size: {FONT_DIALOG}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#DialogSub {{ font-size: {FONT_BODY}px; color: {TEXT_MUTED}; }}
+QLabel#FieldLabel {{ font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; color: {TEXT_SUB}; }}
+QLabel#EmptyTitle {{ font-size: {FONT_EMPTY}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+
+/* ---------- 文本语气 ---------- */
+QLabel#Muted {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; }}
+QLabel#Caption {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; }}
+QLabel#Faint {{ font-size: {FONT_MICRO}px; color: {TEXT_FAINT}; }}
+QLabel#Meta {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; }}
+QLabel#MetaStrong {{ font-size: {FONT_MICRO}px; font-weight: {WEIGHT_MEDIUM}; color: {TEXT_SUB}; }}
+QLabel#ValueText {{ font-size: {FONT_BODY}px; color: {TEXT}; }}
+QLabel#ValueStrong {{ font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; color: {TEXT}; }}
+
+/* ---------- 容器 ---------- */
+QWidget#SummaryStrip {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
+QWidget#Panel {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
+QWidget#Toolbar {{ background: {SURFACE}; border-bottom: 1px solid {BORDER_SOFT}; }}
+QWidget#BatchBar {{ background: {SURFACE_SUB}; border-bottom: 1px solid {BORDER_SOFT}; }}
+QWidget#Footer {{ background: {SURFACE_SUB}; border-top: 1px solid {BORDER_SOFT}; }}
+QWidget#TabsBox {{ background: {SURFACE_ALT}; border-radius: {RADIUS_BUTTON}px; }}
+QLabel#StatNumber {{ font-size: 22px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#StatNumberSmall {{ font-size: {FONT_EMPTY}px; font-weight: {WEIGHT_BOLD}; color: {TEXT_SUB}; }}
+QLabel#StatLabel {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; font-weight: {WEIGHT_SEMI}; }}
+
+/* ---------- 按钮 ---------- */
+QPushButton {{ font-family: inherit; }}
+QPushButton#FilterTab {{
+    background: transparent; border: none; border-radius: {RADIUS_INPUT}px; padding: 0 11px;
+    min-height: 30px; color: {TEXT_MUTED}; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
+}}
+QPushButton#FilterTab:hover {{ color: {TEXT_SUB}; }}
+QPushButton#FilterTab:checked {{
+    background: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER_STRONG};
+}}
+QPushButton#PrimaryButton {{
+    background: {PRIMARY}; color: {PRIMARY_TEXT}; border: 1px solid {PRIMARY};
+    border-radius: {RADIUS_BUTTON}px; padding: 0 14px; min-height: {BUTTON_HEIGHT}px;
+    font-size: {FONT_BODY}px; font-weight: {WEIGHT_BOLD};
+}}
+QPushButton#PrimaryButton:hover {{ background: {PRIMARY_HOVER}; }}
+QPushButton#PrimaryButton:disabled {{
+    background: {PRIMARY_DISABLED}; border-color: {PRIMARY_DISABLED}; color: {PRIMARY_DISABLED_TEXT};
+}}
+QPushButton#GhostButton {{
+    background: {SURFACE}; color: {TEXT_SUB}; border: 1px solid {BORDER_STRONG};
+    border-radius: {RADIUS_BUTTON}px; padding: 0 13px; min-height: {BUTTON_HEIGHT}px;
+    font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
+}}
+QPushButton#GhostButton:hover {{ background: {SURFACE_SUB}; border-color: {GHOST_HOVER_BORDER}; }}
+QPushButton#GhostButton:disabled {{
+    background: {SURFACE_SUB}; color: {DISABLED_TEXT}; border-color: {BORDER_SOFT};
+}}
+QPushButton#DangerButton {{
+    background: {DANGER_SURFACE}; color: {DANGER}; border: 1px solid {DANGER_BORDER};
+    border-radius: {RADIUS_BUTTON}px; padding: 0 13px; min-height: {BUTTON_HEIGHT}px;
+    font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
+}}
+QPushButton#DangerButton:hover {{ background: {DANGER_HOVER}; }}
+QPushButton#DangerButton:disabled {{
+    background: {SURFACE_SUB}; color: {DISABLED_TEXT}; border-color: {BORDER_SOFT};
+}}
+QPushButton#LinkButton {{
+    background: transparent; border: none; color: {LINK}; font-size: {FONT_BODY}px;
+    font-weight: {WEIGHT_SEMI}; padding: 0; text-align: left;
+}}
+QPushButton#LinkButton:hover {{ color: {PRIMARY_DARK}; }}
+QPushButton#LinkButton:disabled {{ color: {LINK_DISABLED}; }}
+QPushButton#RowCheck {{
+    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 4px;
+    color: {PRIMARY_TEXT}; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; padding: 0;
+}}
+QPushButton#RowCheck:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; }}
+QPushButton#RowPrimary {{
+    background: {PRIMARY_SOFT}; color: {LINK}; border: 1px solid {PRIMARY_SOFT_BORDER};
+    border-radius: {RADIUS_INPUT}px; padding: 0 9px; min-height: {BUTTON_HEIGHT_SMALL}px;
+    font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
+}}
+QPushButton#RowPrimary:hover {{ background: {PRIMARY_SOFT_HOVER}; }}
+QPushButton#RowGhost {{
+    background: {SURFACE}; color: {TEXT_MUTED}; border: 1px solid {BORDER};
+    border-radius: {RADIUS_INPUT}px; padding: 0 9px; min-height: {BUTTON_HEIGHT_SMALL}px;
+    font-size: {FONT_BODY}px; font-weight: {WEIGHT_MEDIUM};
+}}
+QPushButton#RowGhost:hover {{ background: {SURFACE_SUB}; }}
+
+/* ---------- 状态与标签 ---------- */
+QLabel#StatusHit, QLabel#StatusPending, QLabel#StatusMiss, QLabel#StatusError, QLabel#StatusRunning {{
+    border-radius: 6px; padding: 2px 8px; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
+}}
+QLabel#StatusHit {{ background: {SUCCESS_SOFT}; color: {SUCCESS}; }}
+QLabel#StatusPending {{ background: {WARNING_SOFT}; color: {WARNING}; }}
+QLabel#StatusMiss {{ background: {DANGER_SOFT}; color: {DANGER}; }}
+QLabel#StatusError {{ background: {DANGER_SOFT}; color: {DANGER}; }}
+QLabel#StatusRunning {{ background: {INFO_SOFT}; color: {INFO}; }}
+QLabel#TagBrand, QLabel#TagCard, QLabel#TagAd, QLabel#TagOrganic, QLabel#TagGray {{
+    border-radius: 6px; padding: 2px 7px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
+}}
+QLabel#TagBrand {{ background: {WARNING_SOFT}; color: {WARNING}; }}
+QLabel#TagCard {{ background: {INFO_SOFT}; color: {INFO}; }}
+QLabel#TagAd {{ background: {DANGER_SOFT}; color: {DANGER}; }}
+QLabel#TagOrganic {{ background: {SUCCESS_SOFT}; color: {SUCCESS}; }}
+QLabel#TagGray {{ background: {SURFACE_ALT}; color: {TEXT_MUTED}; }}
+
+/* ---------- 运行状态（按 state 属性切换颜色） ---------- */
+QLabel#RunStatus {{ font-size: {FONT_BODY}px; font-weight: {WEIGHT_BOLD}; color: {WARNING}; }}
+QLabel#RunStatus[state="ok"] {{ color: {SUCCESS}; }}
+QLabel#RunStatus[state="error"] {{ color: {DANGER}; }}
+QLabel#RunStatus[state="idle"] {{ color: {TEXT_MUTED}; }}
+QLabel#ProxyStatus {{ font-size: {FONT_MICRO}px; color: {TEXT_MUTED}; }}
+QLabel#ProxyStatus[state="ok"] {{ color: {SUCCESS}; }}
+QLabel#ProxyStatus[state="error"] {{ color: {DANGER}; }}
+QLabel#ProxyStatus[state="busy"] {{ color: {TEXT_MUTED}; }}
+
+/* ---------- 品牌分组 ---------- */
+QWidget#BrandGroupHeader {{ background: {SURFACE_ALT}; border-top: 1px solid {BORDER_SOFT}; border-bottom: 1px solid {BORDER_SOFT}; }}
+QLabel#BrandGroupName {{ font-size: {FONT_SECTION}px; font-weight: {WEIGHT_BOLD}; color: {TEXT}; }}
+QLabel#GroupCount {{
+    background: {SURFACE}; color: {TEXT_MUTED}; border: 1px solid {BORDER};
+    border-radius: 4px; padding: 2px 6px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_MEDIUM};
+}}
+QLabel#GroupUrls {{ font-size: {FONT_MICRO}px; color: {TEXT_SUB}; }}
+
+/* ---------- 表格 ---------- */
+QTableWidget {{
+    background: {SURFACE}; border: none; gridline-color: transparent;
+    font-size: {FONT_BODY}px; color: {TEXT};
+}}
+QTableWidget::item {{ border-bottom: 1px solid {BORDER_SOFT}; padding: 0 8px; }}
+QTableWidget::item:selected {{ background: {ROW_SELECT_BG}; color: {TEXT}; }}
+QHeaderView::section {{
+    background: {SURFACE_SUB}; color: {TEXT_MUTED}; border: none;
+    border-bottom: 1px solid {BORDER_SOFT}; padding: 0 8px;
+    min-height: {TABLE_HEADER_HEIGHT}px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
+}}
+QTableCornerButton::section {{ background: {SURFACE_SUB}; border: none; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}
+QScrollBar::handle:vertical {{ background: {BORDER_STRONG}; border-radius: 5px; min-height: 32px; margin: 2px 0; }}
+QScrollBar::handle:horizontal {{ background: {BORDER_STRONG}; border-radius: 5px; min-width: 32px; margin: 0 2px; }}
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {{ background: {TEXT_FAINT}; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; background: transparent; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
+
+/* ---------- 表单控件 ---------- */
+QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
+    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS_INPUT}px;
+    padding: 4px 9px; selection-background-color: {INPUT_SELECT_BG}; font-size: {FONT_BODY}px;
+    color: {TEXT}; min-height: 18px;
+}}
+QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
+    border: 1px solid {PRIMARY};
+}}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
+    background: {SURFACE_SUB}; color: {TEXT_MUTED};
+}}
+QComboBox::drop-down {{ border: none; width: 18px; }}
+QComboBox QAbstractItemView {{
+    background: {SURFACE}; border: 1px solid {BORDER}; selection-background-color: {PRIMARY_SOFT};
+    selection-color: {TEXT};
+}}
+QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT_SUB}; spacing: 6px; background: transparent; }}
+QCheckBox::indicator {{ width: 15px; height: 15px; }}
+QCheckBox::indicator:unchecked {{ border: 1px solid {BORDER_STRONG}; background: {SURFACE}; border-radius: 3px; }}
+QCheckBox::indicator:checked {{
+    border: 1px solid {PRIMARY}; background: {PRIMARY}; border-radius: 3px;
+    image: url("{CHECK_ICON}"); image-position: center;
+}}
+QGroupBox {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px;
+    margin-top: 11px; padding: 12px 10px 10px 10px;
+    font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; color: {TEXT_SUB};
+}}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; background: {SURFACE}; }}
+
+/* ---------- 标签页 / 进度 / 其他 ---------- */
+QTabWidget::pane {{ border: none; background: {SURFACE}; }}
+QTabBar::tab {{
+    background: transparent; padding: 8px 15px; color: {TEXT_MUTED};
+    font-size: {FONT_BODY}px; font-weight: {WEIGHT_MEDIUM};
+}}
+QTabBar::tab:selected {{
+    color: {TEXT}; font-weight: {WEIGHT_BOLD}; border-bottom: 2px solid {PRIMARY};
+}}
+QProgressBar {{
+    border: none; background: {BORDER_SOFT}; border-radius: 6px;
+    text-align: center; color: {TEXT_SUB}; font-size: {FONT_MICRO}px;
+}}
+QProgressBar::chunk {{ background: {PRIMARY}; border-radius: 6px; }}
+QPlainTextEdit#Log {{
+    background: {CONSOLE_BG}; color: {CONSOLE_TEXT}; font-family: Consolas, "Microsoft YaHei UI";
+    font-size: {FONT_BODY}px; border: none; border-radius: {RADIUS_INPUT}px; padding: 10px;
+}}
+QToolTip {{ background: {TEXT}; color: {WHITE}; border: none; padding: 5px 8px; }}
+QScrollArea {{ background: transparent; border: none; }}
+QSplitter::handle {{ background: {BG}; width: 8px; }}
+QMessageBox {{ background: {BG}; }}
+"""

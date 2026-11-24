@@ -15,7 +15,7 @@ if str(ROOT) not in sys.path:
 class UiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         os.environ["LOCALAPPDATA"] = cls.tmp.name
         os.environ["APPDATA"] = cls.tmp.name
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -29,7 +29,10 @@ class UiSmokeTests(unittest.TestCase):
 
     def test_main_window_and_dialogs(self) -> None:
         from app import MainWindow
-        from ui_dialogs import AboutDialog, BrandRenameDialog, QueryConfigDialog
+        from ui_dialogs import (
+            AboutDialog, BrandDialog, BrandRenameDialog, ImportDialog, KeywordDialog,
+            QueryConfigDialog,
+        )
         from ui_shared import APP_VERSION
 
         window = MainWindow()
@@ -40,6 +43,38 @@ class UiSmokeTests(unittest.TestCase):
         self.assertLessEqual(about.sizeHint().width(), 620)
         query = QueryConfigDialog(window.query_settings, 2, 1, window)
         self.assertEqual(set(query.proxy_buttons), {"baidu", "google", "bing", "toutiao"})
+        self.assertEqual(query.captcha_spin.value(), 3)
+        self.assertEqual(query.values()["captcha_retry"], 3)
+        self.assertTrue(query.humanize.isChecked())
+        self.assertTrue(query.values()["humanize"])
+        self.assertTrue(query.warmup_edit.isEnabled())
+        self.assertEqual(query.values()["warmup"], "")
+        query.warmup_edit.setText("https://www.example.com/，https://www.example.org/")
+        self.assertIn("https://www.example.org/", query.values()["warmup"])
+
+        # 先建品牌（品牌持有 URL）
+        brand_dlg = BrandDialog(window.library, parent=window)
+        brand_dlg.name_edit.setText("测试品牌")
+        brand_dlg.url_edit.setText("https://www.example.com")
+        brand_dlg._save()
+        self.assertEqual(window.library.brand_url("测试品牌"), "https://www.example.com/")
+        self.assertEqual(window.library.brands()[0]["keyword_count"], 0)
+
+        # 品牌里一行一个关键词，URL 自动继承品牌
+        imp = ImportDialog(window.library, window, brand="测试品牌")
+        imp.text_edit.setPlainText("词1\n词2")
+        imp._validate()
+        self.assertEqual([x["check"] for x in imp.parsed], ["valid", "valid"])
+        self.assertEqual(window.library.import_valid(imp.parsed), 2)
+        self.assertEqual(
+            {r["target_domain"] for r in window.library.all()}, {"example.com"}
+        )
+
+        # 新增关键词时，选品牌自动带出 URL
+        kw = KeywordDialog(window.library, parent=window)
+        self.assertEqual(kw.brand_edit.currentText(), "测试品牌")
+        self.assertEqual(kw.url_edit.text(), "https://www.example.com/")
+
         brand = BrandRenameDialog(window.library, "测试品牌", 2, window)
         self.assertIsNotNone(brand.new_edit)
         window.library.close()
