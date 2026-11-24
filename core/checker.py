@@ -462,6 +462,16 @@ def _hit_summary(type_stats: dict[str, dict[str, Any]]) -> str:
     return " · ".join(parts) if parts else "0 命中"
 
 
+def _brands_label(brands: list[str], limit: int = 5) -> str:
+    """报告参数区里的品牌，直接写品牌名，不再只给一个数字。"""
+    if not brands:
+        return "—"
+    shown = "、".join(brands[:limit])
+    if len(brands) > limit:
+        shown += f" 等 {len(brands)} 个品牌"
+    return shown
+
+
 def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] = None,
             outdir: Optional[Path] = None) -> dict[str, Any]:
     tasks = _job_tasks(cfg)
@@ -819,7 +829,7 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
 
     paths = write_reports(outdir, summary_rows, detail_rows, hit_rows, {
         "目标域名": target_label,
-        "品牌数": len(brands),
+        "品牌": _brands_label(brands),
         "开始时间": started_at,
         "结束时间": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "关键词数": len(tasks),

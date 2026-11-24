@@ -84,7 +84,7 @@ def _write_xlsx(path: Path, summary_rows, detail_rows, hit_rows, meta: dict[str,
     ws["A1"].font = title_font
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(SUMMARY_COLS))
     # 参数区横向排一行：指标各占一列，标签在上、数值在下
-    meta_keys = ("目标域名", "品牌数", "开始时间", "结束时间", "关键词数", "引擎数", "翻页上限",
+    meta_keys = ("目标域名", "品牌", "开始时间", "结束时间", "关键词数", "引擎数", "翻页上限",
                  "任务数", "命中任务数", "命中记录数", "检查页数")
     meta_fill = PatternFill("solid", fgColor="F3F4F6")
     for idx, key in enumerate(meta_keys, start=1):
@@ -98,10 +98,10 @@ def _write_xlsx(path: Path, summary_rows, detail_rows, hit_rows, meta: dict[str,
         value.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
         value.border = border
     ws.row_dimensions[2].height = 22
-    ws.row_dimensions[3].height = 24
+    ws.row_dimensions[3].height = 30
     header_row = write_table(
         ws, SUMMARY_COLS, summary_rows,
-        [24, 18, 24, 40, 10, 9, 13, 13, 13, 13, 13, 11, 11, 11, 11, 12, 46, 9, 9, 12],
+        [24, 22, 24, 40, 10, 9, 13, 13, 13, 13, 13, 11, 11, 11, 11, 12, 46, 9, 9, 12],
         start_row=5,
     )
     # 命中=是有底色
