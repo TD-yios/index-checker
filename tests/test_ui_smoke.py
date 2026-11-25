@@ -77,6 +77,23 @@ class UiSmokeTests(unittest.TestCase):
 
         brand = BrandRenameDialog(window.library, "测试品牌", 2, window)
         self.assertIsNotNone(brand.new_edit)
+
+        # 查询页收到 page 事件后，统计条与结果表必须同步刷新
+        page = window.query_page
+        page.reset_run(2, 1, 1, ["baidu"], str(Path(self.tmp.name) / "out"))
+        self.assertEqual(page.hit_summary.text(), "命中 0 · 任务 0 · 页面 0")
+        page.handle_event({
+            "type": "page", "brand": "测试品牌", "keyword": "词1",
+            "target_url": "https://www.example.com/", "engine": "baidu",
+            "engine_label": "百度", "page": 1, "status": "ok",
+            "screenshot": "",
+            "hits": [{"rank": 1, "global_rank": 1, "kind": "organic",
+                      "type": "自然结果", "url": "https://www.example.com/"}],
+        })
+        self.assertEqual(page.hit_summary.text(), "命中 1 · 命中任务 1 · 页面 1")
+        self.assertEqual(page.results.rowCount(), 1)
+        self.assertEqual(page.class_table.rowCount(), 1)
+
         window.library.close()
         window.close()
 

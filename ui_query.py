@@ -19,7 +19,7 @@ from ui_shared import (
 )
 from ui_theme import (
     LINK, PAGE_GAP, PAGE_MARGINS, PROGRESS_HEIGHT, ROW_ERROR_BG, ROW_HIT_BG,
-    TABLE_ROW_HEIGHT, TEXT_SUB, bold_font, plain, repolish,
+    TABLE_ROW_HEIGHT, TEXT_SUB, TYPE_TEXT_COLOR, bold_font, plain, repolish,
 )
 
 
