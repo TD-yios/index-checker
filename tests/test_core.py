@@ -239,6 +239,29 @@ class ReportTests(unittest.TestCase):
             self.assertIn("页内位次", hit_text)
             self.assertIn("全局排名", hit_text)
 
+    def test_hit_screenshots_are_embedded(self) -> None:
+        from PIL import Image
+        from openpyxl import load_workbook
+        from core.report import write_reports
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            shot = out / "shot.png"
+            Image.new("RGB", (800, 1200), "white").save(shot)
+            hit = [{
+                "时间": "2026-01-01", "品牌": "品牌", "关键词": "词",
+                "目标URL": "https://example.com", "搜索引擎": "百度", "页码": 1,
+                "页内位次": 1, "全局排名": 1, "类型": "自然结果",
+                "标题": "标题", "URL": "https://example.com", "截图": str(shot),
+            }]
+            write_reports(out, [], [], hit, {"目标域名": "example.com"})
+            ws = load_workbook(out / "收录查询报告.xlsx")["命中明细"]
+            self.assertEqual(len(ws._images), 1)
+            self.assertIsNone(ws.cell(row=4, column=12).value)
+            self.assertEqual(ws.row_dimensions[4].height, 58)
+            self.assertLessEqual(ws._images[0].width, 116)
+            self.assertLessEqual(ws._images[0].height, 72)
+
     def test_summary_meta_is_one_row(self) -> None:
         from openpyxl import load_workbook
         from core.report import write_reports

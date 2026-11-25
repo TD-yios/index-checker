@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import csv
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+
+SHOT_COL_WIDTH = 18
+SHOT_ROW_HEIGHT = 58
+SHOT_MAX_W = 116
+SHOT_MAX_H = 72
 
 SUMMARY_COLS = ["时间", "品牌", "关键词", "目标URL", "搜索引擎", "是否命中", "品牌专区数", "品牌首现页",
                 "聚合卡片数", "卡片首现页", "竞价广告数", "广告首现页", "自然排名数",
@@ -32,6 +38,48 @@ def _write_csv(path: Path, cols: list[str], rows: list[dict[str, Any]]) -> None:
         writer.writeheader()
         for row in rows:
             writer.writerow({c: _safe_cell(row.get(c, "")) for c in cols})
+
+
+def _shot_thumb(path: Path) -> BytesIO:
+    """截取页面顶部并缩成单元格缩略图，返回 PNG 字节流。"""
+    from PIL import Image
+
+    with Image.open(path) as im:
+        im = im.convert("RGB")
+        w, h = im.size
+        crop_h = min(h, max(1, int(w * SHOT_MAX_H / SHOT_MAX_W)))
+        im = im.crop((0, 0, w, crop_h))
+        im.thumbnail((SHOT_MAX_W, SHOT_MAX_H), Image.Resampling.LANCZOS)
+        buf = BytesIO()
+        im.save(buf, format="PNG", optimize=True)
+    buf.seek(0)
+    return buf
+
+
+def embed_screenshots(ws, rows, header_row: int, col_idx: int, keep: list[Any]) -> None:
+    """把截图缩略图嵌入单元格；文件缺失时退回文件名，不写绝对路径。"""
+    from openpyxl.drawing.image import Image as XLImage
+    from openpyxl.utils import get_column_letter
+
+    letter = get_column_letter(col_idx)
+    ws.column_dimensions[letter].width = SHOT_COL_WIDTH
+    for row_idx, data in enumerate(rows, start=header_row + 1):
+        cell = ws.cell(row=row_idx, column=col_idx)
+        raw = str(data.get("截图") or "").strip()
+        path = Path(raw) if raw else None
+        if not path or not path.is_file():
+            cell.value = "—" if raw else ""
+            continue
+        try:
+            buf = _shot_thumb(path)
+            img = XLImage(buf)
+            img.anchor = f"{letter}{row_idx}"
+            ws.add_image(img)
+            ws.row_dimensions[row_idx].height = SHOT_ROW_HEIGHT
+            cell.value = None
+            keep.append(buf)  # 保存工作簿前不能让字节流被回收
+        except Exception:
+            cell.value = path.name
 
 
 def _write_xlsx(path: Path, summary_rows, detail_rows, hit_rows, meta: dict[str, Any]) -> bool:
@@ -111,20 +159,23 @@ def _write_xlsx(path: Path, summary_rows, detail_rows, hit_rows, meta: dict[str,
 
     # ---------- 命中明细（按类型） ----------
     ws2 = wb.create_sheet("命中明细")
-    h2 = write_table(ws2, HIT_COLS, hit_rows, [19, 18, 22, 42, 10, 7, 9, 9, 13, 48, 46, 48],
+    h2 = write_table(ws2, HIT_COLS, hit_rows, [19, 18, 22, 42, 10, 7, 9, 9, 13, 48, 46, 18],
                      title="命中明细（按类型筛选：类型列）")
     type_col = HIT_COLS.index("类型") + 1
     for r_idx, data in enumerate(hit_rows, start=h2 + 1):
         color = KIND_FILL.get(data.get("类型", ""), "FFFFFF")
         ws2.cell(row=r_idx, column=type_col).fill = PatternFill("solid", fgColor=color)
+    shot_buffers: list[Any] = []
+    embed_screenshots(ws2, hit_rows, h2, HIT_COLS.index("截图") + 1, shot_buffers)
 
     # ---------- 分页明细 ----------
     ws3 = wb.create_sheet("分页明细")
     h3 = write_table(ws3, DETAIL_COLS, detail_rows,
-                     [19, 18, 24, 40, 10, 7, 12, 8, 16, 18, 46, 46, 48, 60, 30])
+                     [19, 18, 24, 40, 10, 7, 12, 8, 16, 18, 46, 46, 18, 60, 30])
     for r_idx, data in enumerate(detail_rows, start=h3 + 1):
         if int(data.get("命中数") or 0) > 0:
             ws3.cell(row=r_idx, column=8).fill = PatternFill("solid", fgColor="DCFCE7")
+    embed_screenshots(ws3, detail_rows, h3, DETAIL_COLS.index("截图") + 1, shot_buffers)
 
     wb.save(path)
     return True
