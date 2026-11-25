@@ -19,8 +19,8 @@ from ui_shared import (
     primary_button,
 )
 from ui_theme import (
-    BRAND_PALETTE, CHECK_ICON, PAGE_GAP, PAGE_MARGINS, TABLE_ROW_HEIGHT,
-    TEXT_FAINT, TEXT_MUTED, TEXT_SUB, bold_font, plain,
+    BRAND_PALETTE, CHECK_ICON, PAGE_GAP, PAGE_MARGINS,
+    TABLE_ROW_HEIGHT, TEXT_FAINT, TEXT_MUTED, TEXT_SUB, bold_font, plain,
 )
 
 STATUS_LABEL = {
@@ -189,7 +189,7 @@ class LibraryPage(QWidget):
         self.stack = QStackedWidget()
         self.table = QTableWidget(0, 5)
         self.table.setObjectName("LibraryTable")
-        self.table.setHorizontalHeaderLabels(["", "关键词", "最近查询", "命中分布", "操作"])
+        self.table.setHorizontalHeaderLabels(["选", "关键词", "最近查询", "命中分布", "操作"])
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
@@ -202,6 +202,7 @@ class LibraryPage(QWidget):
         header = self.table.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.setStretchLastSection(False)
+        self.table.horizontalHeaderItem(0).setTextAlignment(Qt.AlignCenter)
         for col, width in [(0, 40), (2, 140), (3, 200), (4, 108)]:
             header.setSectionResizeMode(col, QHeaderView.Fixed)
             self.table.setColumnWidth(col, width)
@@ -341,8 +342,8 @@ class LibraryPage(QWidget):
         btn = QPushButton("")
         btn.setObjectName("RowCheck")
         btn.setCheckable(True)
-        btn.setFixedSize(16, 16)
-        btn.setIconSize(QSize(12, 12))
+        btn.setFixedSize(18, 18)
+        btn.setIconSize(QSize(14, 14))
         btn.setCursor(Qt.PointingHandCursor)
         btn.toggled.connect(lambda checked, b=btn: b.setIcon(QIcon(CHECK_ICON if checked else "")))
         btn.setIcon(QIcon(CHECK_ICON if btn.isChecked() else ""))
@@ -383,7 +384,7 @@ class LibraryPage(QWidget):
         if brand_url:
             shown = QFontMetrics(urls.font()).elidedText(brand_url, Qt.ElideMiddle, 360)
             urls.setText(
-                f'<a href="{escape(brand_url)}" style="color:#7C8799;text-decoration:none;">'
+                f'<a href="{escape(brand_url)}" style="color:{TEXT_MUTED};text-decoration:none;">'
                 f'{escape(shown)}</a>'
             )
             urls.setOpenExternalLinks(True)
@@ -575,14 +576,14 @@ class LibraryPage(QWidget):
                 continue
             check.blockSignals(True)
             check.setChecked(rid in self.selected_ids)
-            check.setText("✓" if check.isChecked() else "")
+            check.setIcon(QIcon(CHECK_ICON if check.isChecked() else ""))
             check.blockSignals(False)
         for brand, check in self.group_checks.items():
             ids = self.ids_by_brand.get(brand, [])
             chosen = [rid for rid in ids if rid in self.selected_ids]
             check.blockSignals(True)
             check.setChecked(bool(ids) and len(chosen) == len(ids))
-            check.setText("✓" if check.isChecked() else "")
+            check.setIcon(QIcon(CHECK_ICON if check.isChecked() else ""))
             check.blockSignals(False)
         self.select_all.blockSignals(True)
         if not visible_ids:

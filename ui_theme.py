@@ -23,11 +23,12 @@ SURFACE_ALT = "#F6F8FB"
 BORDER = "#E4E8EF"
 BORDER_SOFT = "#EEF1F5"
 BORDER_STRONG = "#D7DDE8"
+CHECK_BORDER = "#8A94A6"
 
 TEXT = "#1D2430"
-TEXT_SUB = "#4D596C"
-TEXT_MUTED = "#7C8799"
-TEXT_FAINT = "#A6AFBE"
+TEXT_SUB = "#445066"
+TEXT_MUTED = "#5F6B7C"
+TEXT_FAINT = "#98A2B3"
 
 WHITE = "#FFFFFF"
 PRIMARY = "#F4A621"
@@ -42,14 +43,14 @@ PRIMARY_SOFT_HOVER = "#FFF1D6"
 LINK = "#9A660F"
 LINK_DISABLED = "#C2C8D4"
 
-SUCCESS = "#1D8F66"
-SUCCESS_SOFT = "#EAF8F1"
-WARNING = "#A96A07"
-WARNING_SOFT = "#FFF4DE"
-DANGER = "#C24A45"
-DANGER_SOFT = "#FDECEC"
-INFO = "#3E68D8"
-INFO_SOFT = "#EEF3FF"
+SUCCESS = "#0E7A55"
+SUCCESS_SOFT = "#E7F7F0"
+WARNING = "#8A5700"
+WARNING_SOFT = "#FFF3DC"
+DANGER = "#A93B36"
+DANGER_SOFT = "#FDEBEA"
+INFO = "#2F55C4"
+INFO_SOFT = "#EDF1FF"
 GHOST_HOVER_BORDER = "#CBD4E2"
 DISABLED_TEXT = "#B9C1CE"
 DANGER_SURFACE = "#FFFDFD"
@@ -270,9 +271,9 @@ QPushButton#LinkButton {{
 QPushButton#LinkButton:hover {{ color: {PRIMARY_DARK}; }}
 QPushButton#LinkButton:disabled {{ color: {LINK_DISABLED}; }}
 QPushButton#RowCheck {{
-    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS_XS}px; padding: 0;
+    background: {SURFACE}; border: 1px solid {CHECK_BORDER}; border-radius: 4px; padding: 0;
 }}
-QPushButton#RowCheck:hover {{ border-color: {PRIMARY}; }}
+QPushButton#RowCheck:hover {{ border-color: {PRIMARY}; background: {PRIMARY_SOFT}; }}
 QPushButton#RowCheck:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; }}
 QPushButton#RowPrimary {{
     background: transparent; color: {LINK}; border: none;
@@ -344,9 +345,9 @@ QTableWidget {{
 QTableWidget::item {{ border-bottom: 1px solid {BORDER_SOFT}; padding: 0 8px; }}
 QTableWidget::item:selected {{ background: {ROW_SELECT_BG}; color: {TEXT}; }}
 QHeaderView::section {{
-    background: {SURFACE_SUB}; color: {TEXT_MUTED}; border: none;
+    background: {SURFACE_SUB}; color: {TEXT_SUB}; border: none;
     border-bottom: 1px solid {BORDER_SOFT}; padding: 0 8px;
-    min-height: {TABLE_HEADER_HEIGHT}px; font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
+    min-height: {TABLE_HEADER_HEIGHT}px; font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
 }}
 QTableCornerButton::section {{ background: {SURFACE_SUB}; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: {SCROLLBAR_WIDTH}px; margin: 0; }}
@@ -385,18 +386,19 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
     background: {SURFACE_SUB}; color: {TEXT_MUTED};
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
-QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT}; spacing: 6px; background: none; }}
+QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT}; spacing: 7px; background: none; }}
 QCheckBox:disabled {{ color: {TEXT_FAINT}; }}
 QCheckBox#EngineCheck {{
-    background: {SURFACE_SUB}; border: 1px solid {BORDER}; border-radius: {RADIUS_BUTTON}px;
+    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: {RADIUS_BUTTON}px;
     padding: 9px 12px; font-weight: {WEIGHT_SEMI}; color: {TEXT_SUB};
 }}
-QCheckBox#EngineCheck:hover {{ border-color: {BORDER_STRONG}; background: {SURFACE}; }}
+QCheckBox#EngineCheck:hover {{ border-color: {PRIMARY}; background: {PRIMARY_SOFT}; }}
 QCheckBox#EngineCheck:checked {{
-    background: {PRIMARY_SOFT}; border-color: {PRIMARY_SOFT_BORDER}; color: {PRIMARY_DARK};
+    background: {PRIMARY_SOFT}; border: 1px solid {PRIMARY}; color: {PRIMARY_DARK};
+    font-weight: {WEIGHT_BOLD};
 }}
 QCheckBox::indicator {{ width: 16px; height: 16px; }}
-QCheckBox::indicator:unchecked {{ border: 1px solid {BORDER_STRONG}; background: {SURFACE}; border-radius: {RADIUS_XS}px; }}
+QCheckBox::indicator:unchecked {{ border: 1px solid {CHECK_BORDER}; background: {SURFACE}; border-radius: {RADIUS_XS}px; }}
 QCheckBox::indicator:unchecked:hover {{ border-color: {PRIMARY}; }}
 QCheckBox::indicator:checked {{
     border: 1px solid {PRIMARY}; background: {PRIMARY}; border-radius: {RADIUS_XS}px;

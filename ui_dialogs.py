@@ -668,7 +668,7 @@ class QueryConfigDialog(QDialog):
         left_col.addWidget(range_card)
         left_col.addStretch(1)
 
-        proxy_card, proxy_lay = self._section("代理设置", "只支持 HTTP / HTTPS。不填则直连；谷歌建议配置本机 Clash / v2rayN 端口。")
+        proxy_card, proxy_lay = self._section("代理设置", "只支持 HTTP / HTTPS；不填则直连。谷歌建议配本机代理端口。")
         proxy_grid = QGridLayout()
         proxy_grid.setHorizontalSpacing(8)
         proxy_grid.setVerticalSpacing(8)
