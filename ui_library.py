@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from datetime import datetime, timedelta
+from html import escape
 from typing import Any
 
 from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QIcon
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QDialog, QHBoxLayout, QHeaderView,
     QLabel, QLineEdit, QMessageBox, QPushButton, QStackedWidget, QTableWidget,
@@ -13,7 +15,7 @@ from PySide6.QtWidgets import (
 
 from ui_dialogs import BrandDialog, BrandRenameDialog, ImportDialog, KeywordDialog
 from ui_shared import (
-    ENGINE_ORDER, ENGINE_LABEL, StatStrip, danger_button, ghost_button, link_button, make_page_head,
+    ENGINE_ORDER, ENGINE_LABEL, danger_button, ghost_button, make_page_head,
     primary_button,
 )
 from ui_theme import (
@@ -28,6 +30,24 @@ STATUS_LABEL = {
     "miss": ("未命中", "StatusMiss"),
     "error": ("异常", "StatusError"),
 }
+
+
+def friendly_time(raw: str) -> str:
+    """把 2026-11-25 10:17:59 压缩成今天/昨天 + 时分，减少表格里的重复年份。"""
+    if not raw:
+        return "未查询"
+    try:
+        dt = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return raw
+    today = datetime.now().date()
+    if dt.date() == today:
+        return "今天 " + dt.strftime("%H:%M")
+    if dt.date() == today - timedelta(days=1):
+        return "昨天 " + dt.strftime("%H:%M")
+    if dt.year == today.year:
+        return dt.strftime("%m-%d %H:%M")
+    return dt.strftime("%Y-%m-%d")
 
 
 class LibraryPage(QWidget):
@@ -51,7 +71,7 @@ class LibraryPage(QWidget):
 
     def _build_ui(self) -> None:
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(*PAGE_MARGINS)
+        lay.setContentsMargins(PAGE_MARGINS[0], PAGE_MARGINS[1], PAGE_MARGINS[2], 20)
         lay.setSpacing(PAGE_GAP)
 
         self.brand_btn = ghost_button("新建品牌")
@@ -62,14 +82,23 @@ class LibraryPage(QWidget):
         self.add_btn.clicked.connect(self.open_add)
         self.head = make_page_head(
             "关键词库",
-            "先建品牌并设置目标 URL，再往品牌里一行一个加关键词；勾选后批量查询收录。",
+            "按品牌管理目标 URL；勾选关键词后批量查询，结果自动回写状态。",
             "关键词资产",
             [self.brand_btn, self.import_btn, self.add_btn],
         )
         lay.addWidget(self.head)
 
-        self.strip = StatStrip()
-        lay.addWidget(self.strip)
+        meta = QHBoxLayout()
+        meta.setContentsMargins(2, 0, 2, 0)
+        meta.setSpacing(12)
+        self.counts_label = QLabel("")
+        self.counts_label.setObjectName("Caption")
+        self.mode_label = QLabel("")
+        self.mode_label.setObjectName("Caption")
+        meta.addWidget(self.counts_label)
+        meta.addStretch(1)
+        meta.addWidget(self.mode_label)
+        lay.addLayout(meta)
 
         self.panel = QWidget()
         self.panel.setObjectName("Panel")
@@ -108,10 +137,14 @@ class LibraryPage(QWidget):
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索品牌 / 关键词 / 目标 URL")
-        self.search.setFixedWidth(250)
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(260)
         self.search.textChanged.connect(self._on_search)
         toolbar_lay.addWidget(self.search)
         toolbar_lay.addStretch(1)
+        hint = QLabel("双击关键词编辑 · Ctrl+F 搜索")
+        hint.setObjectName("Caption")
+        toolbar_lay.addWidget(hint)
         panel_lay.addWidget(toolbar)
 
         batch = QWidget()
@@ -139,21 +172,24 @@ class LibraryPage(QWidget):
         self.edit_btn.clicked.connect(self._edit_selected)
         self.delete_btn = danger_button("删除")
         self.delete_btn.clicked.connect(self._delete_selected)
+        self.clear_btn = QPushButton("取消选择")
+        self.clear_btn.setObjectName("RowLink")
+        self.clear_btn.setCursor(Qt.PointingHandCursor)
+        self.clear_btn.clicked.connect(self.clear_selection)
+        self.clear_btn.setVisible(False)
         actions.addWidget(self.query_btn)
         actions.addWidget(self.edit_btn)
         actions.addWidget(self.delete_btn)
+        actions.addWidget(self.clear_btn)
         batch_lay.addWidget(actions_box)
 
         batch_lay.addStretch(1)
-        self.mode_label = QLabel("")
-        self.mode_label.setObjectName("Muted")
-        batch_lay.addWidget(self.mode_label)
         panel_lay.addWidget(batch)
 
         self.stack = QStackedWidget()
-        self.table = QTableWidget(0, 7)
+        self.table = QTableWidget(0, 5)
         self.table.setObjectName("LibraryTable")
-        self.table.setHorizontalHeaderLabels(["", "关键词", "目标 URL", "最近查询", "状态", "命中分布", "操作"])
+        self.table.setHorizontalHeaderLabels(["", "关键词", "最近查询", "命中分布", "操作"])
         self.table.verticalHeader().setVisible(False)
         self.table.setShowGrid(False)
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
@@ -166,10 +202,10 @@ class LibraryPage(QWidget):
         header = self.table.horizontalHeader()
         header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.setStretchLastSection(False)
-        for col, width in [(0, 40), (1, 200), (3, 130), (4, 100), (5, 190), (6, 122)]:
+        for col, width in [(0, 40), (2, 140), (3, 200), (4, 108)]:
             header.setSectionResizeMode(col, QHeaderView.Fixed)
             self.table.setColumnWidth(col, width)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
         self.stack.addWidget(self.table)
 
         self.empty = QWidget()
@@ -192,19 +228,6 @@ class LibraryPage(QWidget):
         self.stack.addWidget(self.empty)
         panel_lay.addWidget(self.stack, 1)
 
-        footer = QWidget()
-        footer.setObjectName("Footer")
-        footer_lay = QHBoxLayout(footer)
-        footer_lay.setContentsMargins(16, 8, 16, 8)
-        self.footer_left = QLabel("")
-        self.footer_left.setObjectName("Caption")
-        self.footer_right = QLabel("按品牌分组 · 品牌统一 URL · 关键词可单独覆盖 · Ctrl+F 搜索")
-        self.footer_right.setObjectName("Caption")
-        footer_lay.addWidget(self.footer_left)
-        footer_lay.addStretch(1)
-        footer_lay.addWidget(self.footer_right)
-        panel_lay.addWidget(footer)
-
         lay.addWidget(self.panel, 1)
         self.update_mode_label()
 
@@ -217,10 +240,10 @@ class LibraryPage(QWidget):
         self.brand_colors = {b: BRAND_PALETTE[i % len(BRAND_PALETTE)] for i, b in enumerate(brands)}
         last = max((r.get("last_query_at", "") for r in self.records), default="")
         counts = self._counts()
-        self.strip.set_values(
-            len(self.records), len(self.brands), counts["pending"], counts["hit"],
-            counts["miss"], counts["error"],
-            f"最近一次查询 {last}" if last else "还没有执行过查询",
+        note = f"最近查询 {friendly_time(last)}" if last else "还没有查询记录"
+        self.counts_label.setText(
+            f"{len(self.records)} 个关键词 · {len(self.brands)} 个品牌 · "
+            f"{counts['hit']} 个已命中 · {note}"
         )
         for key in ("all", "pending", "hit", "miss", "error"):
             self.filter_buttons[key].setText(f"{self._filter_label(key)} {counts.get(key, 0)}")
@@ -285,7 +308,6 @@ class LibraryPage(QWidget):
 
         if not self.records and not self.brand_urls:
             self.stack.setCurrentWidget(self.empty)
-            self.footer_left.setText("共 0 个关键词 · 0 个品牌")
             self._refresh_batch()
             return
         self.stack.setCurrentWidget(self.table)
@@ -305,8 +327,6 @@ class LibraryPage(QWidget):
                     continue
                 groups[name] = []
         if not groups:
-            self.footer_left.setText(f"当前筛选没有关键词 · 共 {len(self.records)} 个关键词 / "
-                                     f"{len(self.brand_urls)} 个品牌")
             self._refresh_batch()
             return
 
@@ -315,10 +335,6 @@ class LibraryPage(QWidget):
             for record in group:
                 self._insert_record_row(record)
 
-        self.footer_left.setText(
-            f"共 {len(self.records)} 个关键词 · {len(self.brand_urls)} 个品牌 · "
-            f"当前显示 {len(self.visible_records)} 个"
-        )
         self._refresh_batch()
 
     def _make_check(self) -> QPushButton:
@@ -335,7 +351,7 @@ class LibraryPage(QWidget):
     def _insert_group_header(self, brand: str, group: list[dict[str, Any]]) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
-        self.table.setSpan(row, 0, 1, 7)
+        self.table.setSpan(row, 0, 1, 5)
         self.table.setRowHeight(row, TABLE_ROW_HEIGHT)
         header = QWidget()
         header.setObjectName("BrandGroupHeader")
@@ -362,25 +378,42 @@ class LibraryPage(QWidget):
         brand_url = self.brand_urls.get(brand, "")
         if not brand_url and group:
             brand_url = str(group[0].get("target_url") or "")
-        urls = QLabel(brand_url or "未设置 URL")
+        urls = QLabel()
         urls.setObjectName("GroupUrls")
-        urls.setToolTip(brand_url)
+        if brand_url:
+            shown = QFontMetrics(urls.font()).elidedText(brand_url, Qt.ElideMiddle, 360)
+            urls.setText(
+                f'<a href="{escape(brand_url)}" style="color:#7C8799;text-decoration:none;">'
+                f'{escape(shown)}</a>'
+            )
+            urls.setOpenExternalLinks(True)
+            urls.setToolTip(f"点击打开：{brand_url}")
+            urls.setCursor(Qt.PointingHandCursor)
+        else:
+            urls.setText("未设置 URL")
         h.addWidget(urls)
         h.addStretch(1)
         if not group:
             empty = QLabel("还没有关键词，点「加词」一行一个导入")
             empty.setObjectName("Caption")
             h.addWidget(empty)
-        set_url = link_button("改 URL")
+
+        def group_link(text: str) -> QPushButton:
+            btn = QPushButton(text)
+            btn.setObjectName("GroupLink")
+            btn.setCursor(Qt.PointingHandCursor)
+            return btn
+
+        set_url = group_link("改 URL")
         set_url.clicked.connect(lambda _=False, b=brand: self._set_brand_url(b))
         h.addWidget(set_url)
-        add_word = link_button("加词")
+        add_word = group_link("加词")
         add_word.clicked.connect(lambda _=False, b=brand: self.open_import(brand=b))
         h.addWidget(add_word)
-        rename_brand = link_button("重命名")
+        rename_brand = group_link("重命名")
         rename_brand.clicked.connect(lambda _=False, b=brand, c=len(group): self._rename_brand(b, c))
         h.addWidget(rename_brand)
-        query_brand = link_button("查询本品牌")
+        query_brand = group_link("查询本品牌")
         query_brand.setEnabled(bool(group))
         query_brand.clicked.connect(lambda _=False, b=brand: self._query_brand(b))
         h.addWidget(query_brand)
@@ -393,7 +426,7 @@ class LibraryPage(QWidget):
         self.table.setRowHeight(row, TABLE_ROW_HEIGHT)
         record_id = int(record["id"])
         self.row_ids[row] = record_id
-        for col in range(7):
+        for col in range(5):
             item = QTableWidgetItem("")
             item.setFlags(Qt.ItemIsEnabled)
             self.table.setItem(row, col, item)
@@ -409,57 +442,53 @@ class LibraryPage(QWidget):
         cw.addWidget(check, 0, Qt.AlignCenter)
         self.table.setCellWidget(row, 0, check_wrap)
 
-        keyword_item = QTableWidgetItem(record.get("keyword", ""))
+        url = record.get("target_url", "")
+        brand_url = self.brand_urls.get(record.get("brand", ""), "")
+        overridden = bool(brand_url) and url.rstrip("/") != brand_url.rstrip("/")
+        keyword_text = record.get("keyword", "")
+        keyword_item = QTableWidgetItem(keyword_text + ("  · 自定义" if overridden else ""))
         keyword_item.setData(Qt.UserRole, record_id)
-        keyword_item.setToolTip(record.get("keyword", ""))
+        keyword_item.setToolTip(
+            f"{keyword_text}\n自定义 URL：{url}" if overridden else keyword_text
+        )
         keyword_item.setFont(bold_font())
         keyword_item.setForeground(QColor(TEXT_SUB))
         self.table.setItem(row, 1, keyword_item)
-
-        url_item = QTableWidgetItem("↗  " + record.get("target_url", ""))
-        url_item.setData(Qt.UserRole, record.get("target_url", ""))
-        url_item.setToolTip(record.get("target_url", ""))
-        url_item.setForeground(QColor(TEXT_SUB))
-        self.table.setItem(row, 2, url_item)
 
         date_wrap = QWidget()
         plain(date_wrap)
         dv = QVBoxLayout(date_wrap)
         dv.setContentsMargins(11, 4, 4, 4)
         dv.setSpacing(1)
-        date = QLabel(record.get("last_query_at") or "未查询")
+        date = QLabel(friendly_time(record.get("last_query_at") or ""))
         date.setObjectName("MetaStrong")
         engine = QLabel(record.get("last_engine") or "—")
         engine.setObjectName("Meta")
         dv.addWidget(date)
         dv.addWidget(engine)
-        self.table.setCellWidget(row, 3, date_wrap)
-
-        status_wrap = QWidget()
-        plain(status_wrap)
-        sv = QHBoxLayout(status_wrap)
-        sv.setContentsMargins(8, 0, 4, 0)
-        text, object_name = STATUS_LABEL.get(record.get("last_status") or "pending", STATUS_LABEL["pending"])
-        status = QLabel(text)
-        status.setObjectName(object_name)
-        sv.addWidget(status, 0, Qt.AlignVCenter)
-        sv.addStretch(1)
-        self.table.setCellWidget(row, 4, status_wrap)
+        self.table.setCellWidget(row, 2, date_wrap)
 
         hits_wrap = QWidget()
         plain(hits_wrap)
         hv = QHBoxLayout(hits_wrap)
         hv.setContentsMargins(8, 0, 4, 0)
         hv.setSpacing(4)
+        status = record.get("last_status") or "pending"
         summary = record.get("last_summary") or ""
-        if not summary or (record.get("last_status") == "pending"):
-            empty_hit = QLabel("—")
-            empty_hit.setObjectName("Faint")
-            hv.addWidget(empty_hit, 0, Qt.AlignVCenter)
-        elif summary in ("0 命中", "—"):
-            empty_hit = QLabel("0 命中")
-            empty_hit.setObjectName("TagGray")
-            hv.addWidget(empty_hit, 0, Qt.AlignVCenter)
+        if status in ("pending", "running"):
+            text, object_name = STATUS_LABEL[status]
+            tag = QLabel(text)
+            tag.setObjectName(object_name)
+            hv.addWidget(tag, 0, Qt.AlignVCenter)
+        elif status in ("miss", "error"):
+            text, object_name = STATUS_LABEL[status]
+            tag = QLabel(text)
+            tag.setObjectName(object_name)
+            hv.addWidget(tag, 0, Qt.AlignVCenter)
+        elif not summary or summary in ("0 命中", "—"):
+            tag = QLabel("已命中" if status == "hit" else "0 命中")
+            tag.setObjectName("StatusHit" if status == "hit" else "TagGray")
+            hv.addWidget(tag, 0, Qt.AlignVCenter)
         else:
             for part in summary.split(" · "):
                 label = QLabel(part)
@@ -475,24 +504,24 @@ class LibraryPage(QWidget):
                     label.setObjectName("TagGray")
                 hv.addWidget(label, 0, Qt.AlignVCenter)
         hv.addStretch(1)
-        self.table.setCellWidget(row, 5, hits_wrap)
+        self.table.setCellWidget(row, 3, hits_wrap)
 
         action_wrap = QWidget()
         plain(action_wrap)
         av = QHBoxLayout(action_wrap)
-        av.setContentsMargins(5, 0, 5, 0)
-        av.setSpacing(5)
+        av.setContentsMargins(4, 0, 4, 0)
+        av.setSpacing(3)
         run = QPushButton("查询")
         run.setObjectName("RowPrimary")
         run.setCursor(Qt.PointingHandCursor)
         run.clicked.connect(lambda _=False, r=record: self.main.start_records([r]))
         edit = QPushButton("编辑")
-        edit.setObjectName("RowGhost")
+        edit.setObjectName("RowLink")
         edit.setCursor(Qt.PointingHandCursor)
         edit.clicked.connect(lambda _=False, r=record: self._edit_record(r))
         av.addWidget(run)
         av.addWidget(edit)
-        self.table.setCellWidget(row, 6, action_wrap)
+        self.table.setCellWidget(row, 4, action_wrap)
 
     # ---------------- selection ----------------
     def _toggle_record(self, record_id: int, checked: bool) -> None:
@@ -529,10 +558,12 @@ class LibraryPage(QWidget):
         if selected:
             brands = {r["brand"] for r in selected}
             self.selected_label.setText(
-                f"已选 <b>{len(selected)}</b> 个关键词 · 覆盖 <b>{len(brands)}</b> 个品牌"
+                f"已选 <b>{len(selected)}</b> / {len(self.visible_records)} 个关键词 · "
+                f"覆盖 <b>{len(brands)}</b> 个品牌"
             )
         else:
-            self.selected_label.setText("当前筛选下未选择关键词")
+            self.selected_label.setText("勾选关键词后可批量查询")
+        self.clear_btn.setVisible(bool(selected))
         self.query_btn.setText(f"批量查询 {len(selected)}" if selected else "批量查询")
         self.query_btn.setEnabled(bool(selected))
         self.edit_btn.setEnabled(len(selected) == 1)
@@ -578,7 +609,9 @@ class LibraryPage(QWidget):
         defaults = self.main.query_defaults()
         engines = [ENGINE_LABEL[n] for n in ENGINE_ORDER
                    if (defaults.get("engines") or {}).get(n)]
-        self.mode_label.setText(f"引擎：{' + '.join(engines) or '未选择'} · {defaults.get('pages', 2)} 页")
+        self.mode_label.setText(
+            f"引擎 {' + '.join(engines) or '未选择'} · 每词最多 {defaults.get('pages', 2)} 页"
+        )
 
     def open_brand(self) -> None:
         if self.main.is_running():
@@ -661,8 +694,6 @@ class LibraryPage(QWidget):
             return
         if col == 1:
             self._edit_record(record)
-        elif col == 2:
-            QDesktopServices.openUrl(QUrl(record.get("target_url", "")))
 
     def _open_url(self, record: dict[str, Any]) -> None:
         QDesktopServices.openUrl(QUrl(record.get("target_url", "")))

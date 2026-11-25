@@ -34,6 +34,8 @@ echo Building IndexChecker ...
     --icon "assets\app.ico" ^
     --add-data "assets\app.ico;assets" ^
     --add-data "assets\check.png;assets" ^
+    --add-data "assets\chevron-up.png;assets" ^
+    --add-data "assets\chevron-down.png;assets" ^
     --hidden-import core.checker ^
     --hidden-import core.report ^
     --hidden-import core.browser ^

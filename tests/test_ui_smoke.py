@@ -43,6 +43,13 @@ class UiSmokeTests(unittest.TestCase):
         self.assertLessEqual(about.sizeHint().width(), 620)
         query = QueryConfigDialog(window.query_settings, 2, 1, window)
         self.assertEqual(set(query.proxy_buttons), {"baidu", "google", "bing", "toutiao"})
+        self.assertLessEqual(query.sizeHint().height(), 640)
+        self.assertEqual(query.outdir_edit.toolTip(), query.outdir_edit.text())
+        self.assertEqual(query.engine_checks["baidu"].objectName(), "EngineCheck")
+        self.assertEqual(window.query_page.results.columnCount(), 9)
+        library = window.pages["library"]
+        self.assertEqual(library.table.columnCount(), 5)
+        self.assertEqual(library.table.horizontalHeaderItem(3).text(), "命中分布")
         self.assertEqual(query.captcha_spin.value(), 3)
         self.assertEqual(query.values()["captcha_retry"], 3)
         self.assertTrue(query.humanize.isChecked())

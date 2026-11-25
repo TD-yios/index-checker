@@ -154,6 +154,8 @@ def asset_url(name: str) -> str:
 
 
 CHECK_ICON = asset_url("check.png")
+ARROW_UP = asset_url("chevron-up.png")
+ARROW_DOWN = asset_url("chevron-down.png")
 
 STYLE = f"""
 * {{ font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }}
@@ -273,17 +275,29 @@ QPushButton#RowCheck {{
 QPushButton#RowCheck:hover {{ border-color: {PRIMARY}; }}
 QPushButton#RowCheck:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; }}
 QPushButton#RowPrimary {{
-    background: {PRIMARY_SOFT}; color: {LINK}; border: 1px solid {PRIMARY_SOFT_BORDER};
-    border-radius: {RADIUS_INPUT}px; padding: 0 9px; min-height: {BUTTON_HEIGHT_SMALL}px;
+    background: transparent; color: {LINK}; border: none;
+    border-radius: {RADIUS_INPUT}px; padding: 0 8px; min-height: {BUTTON_HEIGHT_SMALL}px;
     font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI};
 }}
-QPushButton#RowPrimary:hover {{ background: {PRIMARY_SOFT_HOVER}; }}
+QPushButton#RowPrimary:hover {{ background: {PRIMARY_SOFT}; color: {PRIMARY_DARK}; }}
 QPushButton#RowGhost {{
     background: {SURFACE}; color: {TEXT_MUTED}; border: 1px solid {BORDER};
     border-radius: {RADIUS_INPUT}px; padding: 0 9px; min-height: {BUTTON_HEIGHT_SMALL}px;
     font-size: {FONT_BODY}px; font-weight: {WEIGHT_MEDIUM};
 }}
 QPushButton#RowGhost:hover {{ background: {SURFACE_SUB}; }}
+QPushButton#GroupLink {{
+    background: transparent; border: none; color: {TEXT_MUTED}; font-size: {FONT_MICRO}px;
+    font-weight: {WEIGHT_MEDIUM}; padding: 0 3px;
+}}
+QPushButton#GroupLink:hover {{ color: {PRIMARY_DARK}; }}
+QPushButton#GroupLink:disabled {{ color: {TEXT_FAINT}; }}
+QPushButton#RowLink {{
+    background: transparent; border: none; color: {TEXT_MUTED}; font-size: {FONT_BODY}px;
+    font-weight: {WEIGHT_MEDIUM}; padding: 0 8px; min-height: {BUTTON_HEIGHT_SMALL}px;
+    border-radius: {RADIUS_INPUT}px;
+}}
+QPushButton#RowLink:hover {{ color: {PRIMARY_DARK}; background: {PRIMARY_SOFT}; }}
 
 /* ---------- 状态与标签 ---------- */
 QLabel#StatusHit, QLabel#StatusPending, QLabel#StatusMiss, QLabel#StatusError, QLabel#StatusRunning {{
@@ -349,6 +363,21 @@ QLineEdit, QPlainTextEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     padding: 4px 9px; selection-background-color: {INPUT_SELECT_BG}; font-size: {FONT_BODY}px;
     color: {TEXT}; min-height: 18px;
 }}
+QSpinBox, QDoubleSpinBox {{ padding-right: 24px; }}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border; subcontrol-position: top right; width: 18px;
+    background: {SURFACE_SUB}; border-left: 1px solid {BORDER_STRONG};
+    border-top-right-radius: {RADIUS_INPUT}px; margin: 1px 1px 0 0;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border; subcontrol-position: bottom right; width: 18px;
+    background: {SURFACE_SUB}; border-left: 1px solid {BORDER_STRONG};
+    border-bottom-right-radius: {RADIUS_INPUT}px; margin: 0 1px 1px 0;
+}}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{ background: {BORDER_SOFT}; }}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{ARROW_UP}"); width: 8px; height: 5px; }}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{ARROW_DOWN}"); width: 8px; height: 5px; }}
 QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{
     border: 1px solid {PRIMARY};
 }}
@@ -356,7 +385,16 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{
     background: {SURFACE_SUB}; color: {TEXT_MUTED};
 }}
 QComboBox::drop-down {{ border: none; width: 18px; }}
-QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT_SUB}; spacing: 6px; background: none; }}
+QCheckBox {{ font-size: {FONT_BODY}px; color: {TEXT}; spacing: 6px; background: none; }}
+QCheckBox:disabled {{ color: {TEXT_FAINT}; }}
+QCheckBox#EngineCheck {{
+    background: {SURFACE_SUB}; border: 1px solid {BORDER}; border-radius: {RADIUS_BUTTON}px;
+    padding: 9px 12px; font-weight: {WEIGHT_SEMI}; color: {TEXT_SUB};
+}}
+QCheckBox#EngineCheck:hover {{ border-color: {BORDER_STRONG}; background: {SURFACE}; }}
+QCheckBox#EngineCheck:checked {{
+    background: {PRIMARY_SOFT}; border-color: {PRIMARY_SOFT_BORDER}; color: {PRIMARY_DARK};
+}}
 QCheckBox::indicator {{ width: 16px; height: 16px; }}
 QCheckBox::indicator:unchecked {{ border: 1px solid {BORDER_STRONG}; background: {SURFACE}; border-radius: {RADIUS_XS}px; }}
 QCheckBox::indicator:unchecked:hover {{ border-color: {PRIMARY}; }}
