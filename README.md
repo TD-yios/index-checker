@@ -182,7 +182,7 @@ Excel 的“命中明细”按每条命中记录展开，类型列有四种底�
 - 作者：aromer
 - GitHub：@TD-yios
 - 地址：https://github.com/TD-yios
-- 版本：v3.3.6
+- 版本：v3.3.7
 - 版权：© 2026 aromer，MIT License
 - 运行日志：`%LOCALAPPDATA%\IndexChecker\logs`
 

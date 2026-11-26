@@ -23,7 +23,7 @@ from ui_theme import (
 )
 
 APP_NAME = "收录查询工具"
-APP_VERSION = "3.3.6"
+APP_VERSION = "3.3.7"
 APP_AUTHOR = "aromer"
 APP_GITHUB_HANDLE = "@TD-yios"
 APP_GITHUB_URL = "https://github.com/TD-yios/index-checker"

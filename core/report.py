@@ -5,10 +5,10 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-SHOT_COL_WIDTH = 18
-SHOT_ROW_HEIGHT = 58
-SHOT_MAX_W = 116
-SHOT_MAX_H = 72
+SHOT_COL_WIDTH = 24
+SHOT_MIN_ROW_HEIGHT = 58
+SHOT_MAX_W = 160
+SHOT_MAX_H = 300
 
 SUMMARY_COLS = ["时间", "品牌", "关键词", "目标URL", "搜索引擎", "是否命中", "品牌专区数", "品牌首现页",
                 "聚合卡片数", "卡片首现页", "竞价广告数", "广告首现页", "自然排名数",
@@ -40,25 +40,21 @@ def _write_csv(path: Path, cols: list[str], rows: list[dict[str, Any]]) -> None:
             writer.writerow({c: _safe_cell(row.get(c, "")) for c in cols})
 
 
-def _shot_thumb(path: Path) -> BytesIO:
-    """截取页面顶部并缩成单元格缩略图，返回 PNG 字节流。"""
-    from PIL import Image
+def _shot_image(path: Path) -> tuple[Any, BytesIO]:
+    """原样读入截图，只调整 Excel 里的显示尺寸，不改动图片像素。"""
+    from openpyxl.drawing.image import Image as XLImage
 
-    with Image.open(path) as im:
-        im = im.convert("RGB")
-        w, h = im.size
-        crop_h = min(h, max(1, int(w * SHOT_MAX_H / SHOT_MAX_W)))
-        im = im.crop((0, 0, w, crop_h))
-        im.thumbnail((SHOT_MAX_W, SHOT_MAX_H), Image.Resampling.LANCZOS)
-        buf = BytesIO()
-        im.save(buf, format="PNG", optimize=True)
-    buf.seek(0)
-    return buf
+    buf = BytesIO(path.read_bytes())
+    img = XLImage(buf)
+    w, h = img.width, img.height
+    scale = min(SHOT_MAX_W / w, SHOT_MAX_H / h, 1.0)
+    img.width = max(1, round(w * scale))
+    img.height = max(1, round(h * scale))
+    return img, buf
 
 
 def embed_screenshots(ws, rows, header_row: int, col_idx: int, keep: list[Any]) -> None:
-    """把截图缩略图嵌入单元格；文件缺失时退回文件名，不写绝对路径。"""
-    from openpyxl.drawing.image import Image as XLImage
+    """把原始截图嵌入单元格；单元格里只缩放显示，不重采样、不裁切。"""
     from openpyxl.utils import get_column_letter
 
     letter = get_column_letter(col_idx)
@@ -71,11 +67,12 @@ def embed_screenshots(ws, rows, header_row: int, col_idx: int, keep: list[Any]) 
             cell.value = "—" if raw else ""
             continue
         try:
-            buf = _shot_thumb(path)
-            img = XLImage(buf)
+            img, buf = _shot_image(path)
             img.anchor = f"{letter}{row_idx}"
             ws.add_image(img)
-            ws.row_dimensions[row_idx].height = SHOT_ROW_HEIGHT
+            ws.row_dimensions[row_idx].height = max(
+                SHOT_MIN_ROW_HEIGHT, min(409, round(img.height * 0.75))
+            )
             cell.value = None
             keep.append(buf)  # 保存工作簿前不能让字节流被回收
         except Exception:

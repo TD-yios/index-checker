@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
+import zipfile
+from io import BytesIO
 from pathlib import Path
 
 from core.library import KeywordLibrary, normalize_target_url
@@ -255,12 +258,21 @@ class ReportTests(unittest.TestCase):
                 "标题": "标题", "URL": "https://example.com", "截图": str(shot),
             }]
             write_reports(out, [], [], hit, {"目标域名": "example.com"})
-            ws = load_workbook(out / "收录查询报告.xlsx")["命中明细"]
+            report = out / "收录查询报告.xlsx"
+            ws = load_workbook(report)["命中明细"]
             self.assertEqual(len(ws._images), 1)
             self.assertIsNone(ws.cell(row=4, column=12).value)
-            self.assertEqual(ws.row_dimensions[4].height, 58)
-            self.assertLessEqual(ws._images[0].width, 116)
-            self.assertLessEqual(ws._images[0].height, 72)
+            self.assertGreater(ws.row_dimensions[4].height, 58)
+            with zipfile.ZipFile(report) as zf:
+                drawing = zf.read("xl/drawings/drawing1.xml").decode("utf-8")
+                ext = re.search(r'<ext cx="(\d+)" cy="(\d+)"', drawing)
+                self.assertIsNotNone(ext)
+                self.assertLessEqual(int(ext.group(1)) / 9525, 160.5)
+                self.assertLessEqual(int(ext.group(2)) / 9525, 300.5)
+                media = [n for n in zf.namelist() if n.startswith("xl/media/")]
+                self.assertEqual(len(media), 1)
+                with Image.open(BytesIO(zf.read(media[0]))) as embedded:
+                    self.assertEqual(embedded.size, (800, 1200))
 
     def test_summary_meta_is_one_row(self) -> None:
         from openpyxl import load_workbook
