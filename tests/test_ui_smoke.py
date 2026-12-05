@@ -104,6 +104,38 @@ class UiSmokeTests(unittest.TestCase):
         window.library.close()
         window.close()
 
+    def test_theme_switch(self) -> None:
+        from PySide6.QtCore import QSettings
+
+        import ui_theme
+        from app import MainWindow
+
+        window = MainWindow()
+        window.settings = QSettings(str(Path(self.tmp.name) / "theme.ini"), QSettings.IniFormat)
+        try:
+            window.set_theme_mode("dark")
+            self.assertEqual(ui_theme.current_theme(), "dark")
+            sheet = self.app.styleSheet()
+            self.assertIn(ui_theme.BG, sheet)
+            self.assertIn("QLabel#DotPending", sheet)
+            self.assertTrue(window.theme_buttons["dark"].isChecked())
+            self.assertFalse(window.theme_buttons["light"].isChecked())
+            self.assertEqual(str(window.settings.value("ui/theme")), "dark")
+            # 已经 import 过旧值的模块也要跟着换色
+            import ui_library
+            self.assertEqual(ui_library.TEXT_SUB, ui_theme.TEXT_SUB)
+
+            window.set_theme_mode("light")
+            self.assertEqual(ui_theme.current_theme(), "light")
+            self.assertIn(ui_theme.BG, self.app.styleSheet())
+            self.assertTrue(window.theme_buttons["light"].isChecked())
+            self.assertEqual(str(window.settings.value("ui/theme")), "light")
+        finally:
+            ui_theme.set_theme("light")
+            self.app.setStyleSheet(ui_theme.STYLE)
+            window.library.close()
+            window.close()
+
 
 if __name__ == "__main__":
     unittest.main()

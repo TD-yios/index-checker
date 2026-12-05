@@ -31,10 +31,11 @@ from ui_library import LibraryPage
 from ui_pages import DashboardPage, ReportsPage
 from ui_query import QueryPage
 from ui_shared import (
-    APP_VERSION, ENGINE_ORDER, RunLogger, RunnerThread, STYLE, SingleInstance,
+    APP_VERSION, ENGINE_ORDER, RunLogger, RunnerThread, SingleInstance,
     app_data_dir, browser_summary, default_outdir, link_button, load_query_settings,
     logs_dir, make_divider, save_query_settings,
 )
+import ui_theme
 
 APP_NAME = "收录查询工具"
 
@@ -168,10 +169,16 @@ class MainWindow(QMainWindow):
         about.clicked.connect(self.open_about)
         about_row.addWidget(about)
         about_row.addStretch(1)
+        about_row.addLayout(self._build_theme_switch())
+        side_lay.addLayout(about_row)
+
+        version_row = QHBoxLayout()
+        version_row.setContentsMargins(0, 0, 0, 0)
+        version_row.addStretch(1)
         version = QLabel(f"v{APP_VERSION}")
         version.setObjectName("Faint")
-        about_row.addWidget(version)
-        side_lay.addLayout(about_row)
+        version_row.addWidget(version)
+        side_lay.addLayout(version_row)
 
         root.addWidget(side)
         self.stack = QStackedWidget()
@@ -193,6 +200,60 @@ class MainWindow(QMainWindow):
 
         self._setup_shortcuts()
         self.switch_page("library")
+
+    def _build_theme_switch(self) -> QHBoxLayout:
+        """侧边栏底部的小型明暗切换：两枚互斥胶囊。"""
+        box = QWidget()
+        box.setObjectName("ThemeSwitch")
+        row = QHBoxLayout(box)
+        row.setContentsMargins(2, 2, 2, 2)
+        row.setSpacing(0)
+        self.theme_buttons: dict[str, QPushButton] = {}
+        self.theme_group = QButtonGroup(self)
+        self.theme_group.setExclusive(True)
+        for mode, label in (("light", "浅色"), ("dark", "深色")):
+            btn = QPushButton(label)
+            btn.setObjectName("ThemeTab")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip("浅色主题" if mode == "light" else "深色主题")
+            btn.clicked.connect(lambda _=False, m=mode: self.set_theme_mode(m))
+            self.theme_group.addButton(btn)
+            self.theme_buttons[mode] = btn
+            row.addWidget(btn)
+        self._sync_theme_buttons()
+        holder = QHBoxLayout()
+        holder.setContentsMargins(0, 0, 0, 0)
+        holder.addWidget(box)
+        return holder
+
+    def _sync_theme_buttons(self) -> None:
+        mode = ui_theme.current_theme()
+        for key, btn in self.theme_buttons.items():
+            btn.blockSignals(True)
+            btn.setChecked(key == mode)
+            btn.blockSignals(False)
+
+    def set_theme_mode(self, mode: str) -> None:
+        if mode == ui_theme.current_theme():
+            self._sync_theme_buttons()
+            return
+        if self.is_running():
+            QMessageBox.information(self, "查询进行中", "查询运行时不能切换主题，请等这一轮结束。")
+            self._sync_theme_buttons()
+            return
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(ui_theme.set_theme(mode))
+        else:
+            ui_theme.set_theme(mode)
+        self.settings.setValue("ui/theme", ui_theme.current_theme())
+        self._sync_theme_buttons()
+        self.library_page.refresh()
+        self.library_page.update_mode_label()
+        self.dashboard_page.refresh()
+        self.reports_page.refresh()
+        self.query_page._render_all()
 
     def _setup_shortcuts(self) -> None:
         shortcuts = [
@@ -557,7 +618,9 @@ def main() -> int:
     if not icon.isNull():
         app.setWindowIcon(icon)
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLE)
+    saved_theme = str(QSettings("IndexChecker", "IndexChecker").value("ui/theme", "light") or "light")
+    ui_theme.set_theme(saved_theme)
+    app.setStyleSheet(ui_theme.STYLE)
     instance = SingleInstance()
     if instance.activate_existing():
         return 0

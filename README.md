@@ -153,6 +153,15 @@ UI smoke 需要先设置 `IC_UI_SMOKE=1`。
 - 勾选图标为 `assets/check.png`（透明底白色对勾），走 `ui_theme.asset_url()` 解析，打包时需要一起带上 `assets/check.png`。
 - 已知例外（有意保留）：Logo 字标用 `FONT_LOGO=18 / FONT_LOGO_LARGE=26` 两档专用字号；侧栏宽 214、搜索框 250、导入文本框 104、预览表 230 这类单点布局尺寸仍在各页面写死；数字框 / 下拉框的上下箭头沿用系统绘制。
 
+### 明暗主题
+
+侧边栏底部有「浅色 / 深色」两枚胶囊切换，选择写入 `QSettings` 的 `ui/theme`，下次启动自动沿用；查询进行中不允许切换（会提示等本轮结束）。
+
+- 主题只改 `ui_theme.py` 里的令牌字典 `_LIGHT / _DARK`，样式表由 `build_style()` 按当前令牌生成，不再有第二份配色。
+- `set_theme(mode)` 会重新生成 `STYLE`，并把新令牌推给已经 `import` 过旧值的界面模块（`_sync_modules`），避免出现“样式换了、表格文字还是旧色”。
+- 切换后四个页面各刷新一次（查询页重新渲染结果表），把 `QColor(...)` 这类内联取值一起重绘。
+- 深色下 `PRIMARY_DARK / LINK / SUCCESS / WARNING / DANGER / INFO` 都换成了适合深底的浅色调，标签底色同步换成暗色 soft 版；状态圆点改用 `DotPending / DotHit / DotMiss / DotError` 具名样式，随主题自动变色。
+
 ## 输出结构
 
 ```
@@ -182,7 +191,7 @@ Excel 的“命中明细”按每条命中记录展开，类型列有四种底�
 - 作者：aromer
 - GitHub：@TD-yios
 - 地址：https://github.com/TD-yios
-- 版本：v3.3.7
+- 版本：v3.4.0
 - 版权：© 2026 aromer，MIT License
 - 运行日志：`%LOCALAPPDATA%\IndexChecker\logs`
 

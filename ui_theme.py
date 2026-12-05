@@ -158,7 +158,12 @@ CHECK_ICON = asset_url("check.png")
 ARROW_UP = asset_url("chevron-up.png")
 ARROW_DOWN = asset_url("chevron-down.png")
 
-STYLE = f"""
+TOOLTIP_BG = TEXT
+TOOLTIP_TEXT = WHITE
+
+def build_style() -> str:
+    """按当前主题重新生成整张样式表（颜色全部取自模块级令牌）。"""
+    return f"""
 * {{ font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; }}
 QWidget {{ background: {BG}; color: {TEXT}; font-size: {FONT_BODY}px; }}
 QLabel {{ background: transparent; }}
@@ -421,8 +426,127 @@ QPlainTextEdit#Log {{
     background: {CONSOLE_BG}; color: {CONSOLE_TEXT}; font-family: Consolas, "Microsoft YaHei UI";
     font-size: {FONT_BODY}px; border: none; border-radius: {RADIUS_INPUT}px; padding: 10px;
 }}
-QToolTip {{ background: {TEXT}; color: {WHITE}; border: none; padding: 5px 8px; }}
+QToolTip {{ background: {TOOLTIP_BG}; color: {TOOLTIP_TEXT}; border: none; padding: 5px 8px; }}
 QScrollArea {{ background: transparent; border: none; }}
 QSplitter::handle {{ background: {BG}; width: 8px; }}
 QMessageBox {{ background: {BG}; }}
+
+/* ---------- 主题切换 ---------- */
+QPushButton#ThemeTab {{
+    background: transparent; border: 1px solid transparent; border-radius: {RADIUS_INPUT}px;
+    padding: 0 8px; min-height: 24px; color: {TEXT_MUTED};
+    font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
+}}
+QPushButton#ThemeTab:hover {{ color: {TEXT_SUB}; background: {SURFACE_SUB}; }}
+QPushButton#ThemeTab:checked {{
+    background: {PRIMARY_SOFT}; color: {PRIMARY_DARK}; border: 1px solid {PRIMARY_SOFT_BORDER};
+}}
+QWidget#ThemeSwitch {{ background: {SURFACE_ALT}; border-radius: {RADIUS_INPUT}px; }}
+
+/* ---------- 状态圆点 ---------- */
+QLabel#DotPending {{ background: {WARNING}; border-radius: 3px; }}
+QLabel#DotHit {{ background: {SUCCESS}; border-radius: 3px; }}
+QLabel#DotMiss {{ background: {DANGER}; border-radius: 3px; }}
+QLabel#DotError {{ background: {TEXT_MUTED}; border-radius: 3px; }}
 """
+
+
+STYLE = build_style()
+
+# ---------------- 明暗主题 ----------------
+_TOKENS = [
+    "BG", "SURFACE", "SURFACE_SUB", "SURFACE_ALT", "BORDER", "BORDER_SOFT", "BORDER_STRONG",
+    "CHECK_BORDER", "TEXT", "TEXT_SUB", "TEXT_MUTED", "TEXT_FAINT", "WHITE", "PRIMARY",
+    "PRIMARY_HOVER", "PRIMARY_DISABLED", "PRIMARY_SOFT", "PRIMARY_TEXT", "PRIMARY_DARK",
+    "PRIMARY_DISABLED_TEXT", "PRIMARY_SOFT_BORDER", "PRIMARY_SOFT_HOVER", "LINK", "LINK_DISABLED",
+    "SUCCESS", "SUCCESS_SOFT", "WARNING", "WARNING_SOFT", "DANGER", "DANGER_SOFT", "INFO", "INFO_SOFT",
+    "GHOST_HOVER_BORDER", "DISABLED_TEXT", "DANGER_SURFACE", "DANGER_HOVER", "DANGER_BORDER",
+    "INPUT_SELECT_BG", "CONSOLE_BG", "CONSOLE_TEXT", "TOOLTIP_BG", "TOOLTIP_TEXT",
+    "ROW_HIT_BG", "ROW_ERROR_BG", "ROW_SELECT_BG", "BRAND_PALETTE",
+]
+
+_LIGHT = {name: globals()[name] for name in _TOKENS}
+
+_DARK = {
+    "BG": "#0F1216",
+    "SURFACE": "#171B21",
+    "SURFACE_SUB": "#1B2028",
+    "SURFACE_ALT": "#202630",
+    "BORDER": "#2A313B",
+    "BORDER_SOFT": "#232A33",
+    "BORDER_STRONG": "#3A4350",
+    "CHECK_BORDER": "#6B7686",
+    "TEXT": "#E9EDF3",
+    "TEXT_SUB": "#C6CFDB",
+    "TEXT_MUTED": "#9AA5B4",
+    "TEXT_FAINT": "#6C7686",
+    "WHITE": "#FFFFFF",
+    "PRIMARY": "#F4A621",
+    "PRIMARY_HOVER": "#FFB534",
+    "PRIMARY_DISABLED": "#5A4626",
+    "PRIMARY_SOFT": "#2B2314",
+    "PRIMARY_TEXT": "#241A04",
+    "PRIMARY_DARK": "#F2B75A",
+    "PRIMARY_DISABLED_TEXT": "#7A6337",
+    "PRIMARY_SOFT_BORDER": "#4A3A1C",
+    "PRIMARY_SOFT_HOVER": "#342A18",
+    "LINK": "#E8AE4B",
+    "LINK_DISABLED": "#5B6472",
+    "SUCCESS": "#46D19B",
+    "SUCCESS_SOFT": "#12312A",
+    "WARNING": "#E9B45E",
+    "WARNING_SOFT": "#32280F",
+    "DANGER": "#F08B84",
+    "DANGER_SOFT": "#3A1F1E",
+    "INFO": "#8FB2FF",
+    "INFO_SOFT": "#1B2540",
+    "GHOST_HOVER_BORDER": "#46505F",
+    "DISABLED_TEXT": "#5A6573",
+    "DANGER_SURFACE": "#1D1514",
+    "DANGER_HOVER": "#261B1A",
+    "DANGER_BORDER": "#4B2F2C",
+    "INPUT_SELECT_BG": "#4A3A18",
+    "CONSOLE_BG": "#0B0E13",
+    "CONSOLE_TEXT": "#C9D2DD",
+    "TOOLTIP_BG": "#E9EDF3",
+    "TOOLTIP_TEXT": "#12151A",
+    "ROW_HIT_BG": "#13251E",
+    "ROW_ERROR_BG": "#291B1A",
+    "ROW_SELECT_BG": "#2C2413",
+    "BRAND_PALETTE": ["#F5B23C", "#7AA0FF", "#3FCE93", "#A78BEF", "#EF7C77", "#3FC0E0"],
+}
+
+_THEME_MODULES = {"ui_theme", "ui_shared", "ui_library", "ui_pages", "ui_query", "ui_dialogs", "app"}
+_THEME = "light"
+
+
+def current_theme() -> str:
+    return _THEME
+
+
+def _sync_modules() -> None:
+    """主题切换后，把新令牌推给已经 import 过旧值的界面模块。"""
+    g = globals()
+    names = _TOKENS + ["TYPE_TEXT_COLOR"]
+    for mod in list(sys.modules.values()):
+        name = getattr(mod, "__name__", "") or ""
+        if name.split(".")[0] not in _THEME_MODULES:
+            continue
+        for key in names:
+            if hasattr(mod, key):
+                setattr(mod, key, g[key])
+
+
+def set_theme(mode: str = "light", *, sync: bool = True) -> str:
+    """切换明暗主题，返回重新生成的样式表。"""
+    global _THEME, STYLE
+    _THEME = mode if mode in ("light", "dark") else "light"
+    source = _LIGHT if _THEME == "light" else _DARK
+    g = globals()
+    for key, value in source.items():
+        g[key] = value
+    g["TYPE_TEXT_COLOR"] = {"brand": WARNING, "card": INFO, "ad": DANGER, "organic": SUCCESS}
+    STYLE = build_style()
+    if sync:
+        _sync_modules()
+    return STYLE

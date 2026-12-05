@@ -17,13 +17,10 @@ from PySide6.QtWidgets import (
 
 from core.browser import select_browser
 from core.config import ENGINE_LABEL
-from ui_theme import (
-    DANGER, DOT_SIZE, FONT_MICRO, PRIMARY_DARK, STAT_STRIP_HEIGHT, SUCCESS, TEXT_MUTED, WARNING,
-    STYLE as THEME_STYLE, plain,
-)
+from ui_theme import DOT_SIZE, FONT_MICRO, PRIMARY_DARK, STAT_STRIP_HEIGHT, plain
 
 APP_NAME = "收录查询工具"
-APP_VERSION = "3.3.7"
+APP_VERSION = "3.4.0"
 APP_AUTHOR = "aromer"
 APP_GITHUB_HANDLE = "@TD-yios"
 APP_GITHUB_URL = "https://github.com/TD-yios/index-checker"
@@ -321,12 +318,12 @@ class StatStrip(QWidget):
         h.addWidget(line)
 
         self.items: dict[str, QLabel] = {}
-        labels = [("pending", "待查", WARNING), ("hit", "已命中", SUCCESS),
-                  ("miss", "未命中", DANGER), ("error", "异常", TEXT_MUTED)]
-        for key, text, color in labels:
+        labels = [("pending", "待查", "DotPending"), ("hit", "已命中", "DotHit"),
+                  ("miss", "未命中", "DotMiss"), ("error", "异常", "DotError")]
+        for key, text, dot_name in labels:
             dot = QLabel()
+            dot.setObjectName(dot_name)
             dot.setFixedSize(DOT_SIZE, DOT_SIZE)
-            dot.setStyleSheet(f"background:{color};border-radius:3px;")
             h.addWidget(dot)
             number = QLabel("0")
             number.setObjectName("StatNumberSmall")
@@ -438,4 +435,4 @@ class RunnerThread(QThread):
             except Exception:
                 pass
 
-STYLE = THEME_STYLE  # 统一样式表见 ui_theme.py
+STYLE = ""  # 已废弃：样式表统一从 ui_theme.STYLE 取，随主题切换重新生成
