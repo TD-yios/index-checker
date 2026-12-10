@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from core.config import ENGINE_LABEL, JobConfig
 from core.library import KeywordLibrary
+from ui_audit import AuditPage
 from ui_dialogs import AboutDialog, QueryConfigDialog
 from ui_library import LibraryPage
 from ui_pages import DashboardPage, ReportsPage
@@ -131,6 +132,7 @@ class MainWindow(QMainWindow):
             ("library", "关键词库"),
             ("query", "查询任务"),
             ("reports", "报告中心"),
+            ("audit", "整站审计"),
         ]
         for key, label in nav_items:
             btn = QPushButton(label)
@@ -189,11 +191,13 @@ class MainWindow(QMainWindow):
         self.dashboard_page = DashboardPage(self)
         self.query_page = QueryPage(self)
         self.reports_page = ReportsPage(self)
+        self.audit_page = AuditPage(self)
         self.pages = {
             "dashboard": self.dashboard_page,
             "library": self.library_page,
             "query": self.query_page,
             "reports": self.reports_page,
+            "audit": self.audit_page,
         }
         for page in self.pages.values():
             self.stack.addWidget(page)
@@ -254,6 +258,8 @@ class MainWindow(QMainWindow):
         self.dashboard_page.refresh()
         self.reports_page.refresh()
         self.query_page._render_all()
+        if not self.audit_page.is_running():
+            self.audit_page.refresh()
 
     def _setup_shortcuts(self) -> None:
         shortcuts = [
@@ -296,6 +302,8 @@ class MainWindow(QMainWindow):
             self.library_page.update_mode_label()
         elif key == "reports":
             self.reports_page.refresh()
+        elif key == "audit" and not self.audit_page.is_running():
+            self.audit_page.refresh()
 
     def open_about(self) -> None:
         AboutDialog(self).exec()

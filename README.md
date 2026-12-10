@@ -26,6 +26,74 @@ Windows 桌面端的多品牌关键词收录查询工具。关键词库按品牌
 - 输出文件：汇总 CSV + 命中明细 CSV + 分页明细 CSV + 三张表的 Excel + 截图目录
 - 报告中心记录每次查询的输出目录，历次报告即使更换过输出目录也能打开
 
+## 整站审计（v6.40.0）
+
+侧栏「整站审计」是独立模块，只读写自己的 `audit_*` 表，不碰关键词库和查询流程。
+
+- 输入域名即整站抓取，默认 3000 URL、8 线程、深度 8；设置里可改 URL 上限、深度、并发、超时、请求间隔、是否遵守 robots、是否含子域名、是否跟随 nofollow，也可填 Cookie 抓登录后页面。
+- 抓完自动跑 150 余条诊断规则：状态码、跳转链、标题/描述缺失与重复、H1、canonical、noindex 被内链、图片 alt、混合内容、非 HTTPS、孤岛页、内链深度、内容重复、URL 规范、响应与体积、PDF 页面等，按高/中/低分级。
+- 左侧按问题类型聚合，点一类即筛出对应 URL；右侧 URL 明细可按 URL/标题搜索、只看有问题，双击直接打开页面。
+- 「验收报告」：把本次结果、与上次抓取的对比、已修复清单（含具体页面）、待办 Top10 和最近抓取趋势拼成一份 Word，标题 / 基本信息表 / 结论 / 趋势表 / 已修复表 / 待办表 / 口径说明齐全，可以直接发给客户签字（python-docx 生成，无需装 Office）。
+- 「导出报告」生成五个 sheet 的 Excel：概览、问题清单、URL 明细、跳转、内链分布。
+- 趋势可下钻：点折线任意一个折点直接切到那次抓取（下拉同步跳过去）；左上「全部规则」可换成任意一条规则，只看它自己的走势——已修掉的规则也在列表里（列的是趋势窗口内出现过的），不会因为「这次没了」就查不到；单规则视图纵轴按 0~6 自适应，不会把 3 条压成一条贴地的线。
+- 同一站点抓过两次以上时，指标条下面自动出现「站点趋势」：一条问题总数实线 + 一条高风险虚线，配一行结论（最近 N 次、问题 58 → 24 条、最少/最多是哪一次）；自己用 QPainter 画，不引 QtCharts，包体不加一分。
+- 每次抓取在 `audit_runs` 留一条记录，顶部下拉可回看历史抓取；数据量和关键词库共用一个 `library.db`，表名独立。
+- 起始方式三选一：直接抓站点（跟随内链）、导入网址列表文件（txt/csv 一行一个）、导入 XML Sitemap（支持 sitemapindex 递归与纯文本 sitemap）。
+- 可开启 JS 渲染：用项目内置 Chrome（vendor\chrome-win64）跑 Playwright，等页面渲染完再解析，SPA / 前端渲染站点的标题、H1、价格等才抓得到；渲染串行走单线程，可选每页存一张截图。
+- 自定义抽取：设置里按行配 CSS / XPath / 正则（可只取某属性），结果进 `audit_extract` 表，Excel 多一页「自定义抽取」，也可单独导 CSV。
+- 渲染前后对比 9 条：开着 JS 渲染抓取时，同一 URL 的原始 HTML 与渲染后 DOM 一起比对 —— 标题 / 描述 / H1 被 JS 改写、标题 / 描述 / H1 / canonical 只在渲染后才出现、canonical 渲染前后指向不一致、noindex / nofollow 只存在于原始 HTML（对齐 SF 的 Only in HTML / Only in Rendered HTML 系列）。
+- hreflang 双向确认：除了原有 10 条（返回链接、重复、代码、自引用、x-default、目标状态、返回页 noindex / 非 canonical），再补「hreflang 目标未链接」（声明的语言版本页面上没有 `<a>` 入口）与「hreflang 确认页不一致」（本页声明 fr，目标页自引用却写 de）。
+- 链接与跳转（对齐 SF 的 Redirects / Response Codes 视图口径）：内链指向 404 页、内链指向会跳转的中间地址、canonical 写的是跳转页、重定向链超过 3 跳，都会单列出来，并给出示例 URL。
+- 登录认证：设置里可选「不需要登录 / HTTP Basic / 表单登录」。表单登录会先 GET 登录页收集 hidden 字段（csrf token 一类）再按字段名 POST，成功后把 Cookie 注入整轮抓取；配了认证仍返回 401/403 的页面会单独报「登录状态未生效」，不会和普通 4xx 混在一起。
+- CDN 识别：按响应头判定 Cloudflare / CloudFront / Akamai / Fastly / 七牛 / 又拍 / 阿里云 / 腾讯云 / 百度云加速 / Vercel / Netlify / Bunny / Sucuri / Imperva / 华为云 / Google Cloud，结果进「URL 明细」的 CDN 列，不接第三方 API。
+- 标题 / 描述像素宽度：SF 的阈值是从它安装包里反编译出来的真实常量 —— 标题 561px（20px 字号）、描述 985px（14px 字号）；用 PIL 加载 Arial 量真实字宽，中日韩等全角字符按 1em 计算，不靠字符数估算。
+-「导出 Excel」五个 sheet 或六个（有抽取规则时）；「导出 CSV」一次导出问题清单、URL 明细、自定义抽取三个 UTF-8-BOM 文件，Excel 直接双击可读。
+- URL 明细新增「渲染」列，标出哪些页面是渲染后解析的。
+- 「对比两次抓取」：任选两次历史抓取按 URL 比对新增/消失、状态码与标题变化、新出与修复的问题，可导出四页 Excel。
+- 「生成 Sitemap」：按 200 + 可索引 + 自指向 canonical 过滤后直接导出 sitemap.xml。
+- 内容类型与 head 结构（v6.7）：实际字节与响应头声明不符（跨大类才算，用 `filetype` 魔数库识别 PDF/图片等），以及 head 里出现 div/p/img 之类非法元素，共 2 条新规则。
+- 结构细节（v6.6）：重复 H1 / 重复 H2、H1 不是首个标题、head 不是首元素、hreflang 在 head 外、hreflang 与 lang 不符、表单 action 指向 HTTP、内部搜索结果页，共 8 条新规则，全在解析器一次遍历里算出。
+- 工具条「分页」：沿 rel=next 把一组分页页串成链，逐页看顺序、页码、状态、内链、canonical，标出缺号、顺序回退、断链与标题重复；新增「分页缺页」「分页 canonical 指向其他页」「分页参数风格不一致」三条规则。
+- 「对比上次」里双击任意一行，打开该规则的逐页追踪：左边「已修复 N」列出上次报过、这次不再出现的具体 URL，右边「新增 N」是这次新冒出来的页面，第三个页签「两次都报 N」是还没修的；每行带当次的判定说明，双击打开页面，「复制列表」导出这几页 URL。
+- 工具条「修复队列」的第二个页签「对比上次」：默认拿同一站点上一次抓取当基准，按规则类型做差，分成「已修复 / 新增 / 变多 / 仍存在 / 已减少」五种状态，红（变多、新增）绿（已修复、已减少）黄（仍存在）着色，并汇总「问题 68 → 30 条、已修复 16 类」与最近 6 次抓取的问题数趋势；可切任意历史抓取当基准、导出对比 CSV。
+- 工具条「修复队列」：把问题清单翻成待办——按「影响页数 × 权重（高 3 / 中 2 / 低 1）」排序，每条给出一句最小动作，可按级别 / 分类筛选；动作优先取 SF 语言包里的官方修复建议（覆盖 105 类），本项目自建的 64 类规则走手写 hint；支持导出 CSV 与「复制待办」（Markdown checklist 前 30 条）。
+- 工具条「锚文本」：按目标页汇总内链锚文本，一条目标页一行（内链数、锚文本种数、通用占比、问题），右侧列出该页收到的每种锚文本、类型（描述性 / 通用 / 空 / 纯URL）与占比；通用词表直接用「非描述性锚文本」规则那份常量，并新增「锚文本过度集中」（≥20 条内链且单一锚文本占 80% 以上）与「锚文本全是通用词」（≥5 条内链且无一条描述性）两条规则。
+- 工具条「hreflang」：把多语言站点按语言组摊成矩阵，行是页面、列是语言代码，格子标出「已回指 / 单向声明 / 目标不可用 / 被指认 / 缺口 / 自引用 / 重复」，问题页签直接复用清单结果。
+- 工具条「robots」：解析 robots.txt（组 / Allow / Disallow / `*` 与 `$`、Crawl-delay、Sitemap 指令），按 Google 最长匹配口径判断本次抓到的 URL 和 Sitemap 里的 URL 哪些被挡、被哪条规则挡。
+- 工具条「标题描述」：按 SF 像素阈值（561px/985px）判定标题与描述过长/过短/缺失，直接给出「保留前 N 字」的改写文案与建议宽度，可导出 CSV。
+- 工具条「SERP 预览」：把每页标题/描述按 561px、985px 上限截断后画成结果卡片（面包屑 + 蓝色标题 + 灰色摘要），标注「截断于第 N 字 / 当前 px / 上限 px」，可按「标题被截断 / 描述被截断 / 两者都被截断」筛选，右侧并排显示未截断原文。
+- 工具条「内链权重」：把站内链接图跑 PageRank（damping 0.85，复用 networkx），权重线性映射到 0-100，列出每页的排名 / 内链数 / 权重，支持「零内链」「前 20」筛选；nofollow 与站外链接不计入，同页重复链接只算一条边。
+- 工具条「指令」：把 meta robots 与 X-Robots-Tag 合并成每页最终指令集，列 URL / 状态 / 可索引 / 两处原始声明 / 合并结果 / 不可索引原因，支持「不可索引」「带 noindex」「robots 拦截」筛选。
+- 工具条「PageSpeed」：按 SF 的口径调 PageSpeed Insights v5（`runPagespeed`，`category=PERFORMANCE` 恒定、另带 SEO + BEST_PRACTICES，超时 120 秒），面板里填 PSI key、选移动/桌面、限定页数后串行测速；每页给出性能/可访问性/SEO/最佳实践四个分数、Lighthouse 实验指标（LCP/CLS/TBT）与 CrUX 实测分位数（LCP/CLS/INP），失败单独记原因；走本次抓取配置的代理（境内访问 googleapis 必需）。只测状态 200 的 HTML 页，结果入库 `audit_psi`。
+- 工具条「GSC 收录」：按反编译出的 SF 逻辑接 Search Console URL Inspection（官方 `searchconsole v1` 的 `urlInspection.index.inspect`，请求体只有 `inspectionUrl` + `siteUrl`）。OAuth 走本机回环 + 浏览器授权（`client_secrets.json` 导入到 `~/.index-checker/google/`，token 按 SF 规则判有效：有 refresh_token 或剩余有效期 > 60 秒）；每个 URL 自动匹配最具体的已验证属性（域属性比 host，URL 前缀属性按路径段取最长，同分按返回顺序），一次只查一个 URL、并发 1、失败重试 10 次 × 100ms，每属性每天 2000 次配额用满后短路不再发请求。面板给 20 列（Summary / Coverage / Crawl Allowed / Indexing Allowed / Page Fetch / Crawled As / Last Crawl / 天数 / 两个 canonical / Mobile Usability / Rich Results 及类型、错误、警告），原始响应整段留档到 `audit_gsc.raw_json`。
+- 工具条「GSC 流量」：接 Search Console 的 Search Analytics（`POST /webmasters/v3/sites/{site}/searchAnalytics/query`），口径照抄 SF：`dimensions` 固定 `[\"page\"]`、每页 `rowLimit` 25000 按 `startRow` 翻页拉完、搜索类型选「全部」时不带 `searchType`、设备 / 国家 / 关键词三类过滤合并进同一个 `dimensionFilterGroups[0].filters`（关键词可选包含 / 不包含 / 等于）。面板给每页一行 Clicks / Impressions / CTR / 平均排名，并把指标并入本页 HTTP 状态与标题；顶部汇总总点击、总曝光、整体 CTR、平均排名与「站内 200 页里有几页完全没曝光」。日期默认取「今天减 2 天」往前推 N 天（GSC 有 2 天延迟），可筛「有点击 / 无点击有曝光 / 前 10 名 / 无数据页」，结果入库 `audit_gsc_sa`。
+- 工具条「Meta 关键词」：盘点每页 `<meta name="keywords">`——关键词个数、拆分后的词表、同组页数（哪些页用了完全相同的一组词，与顺序无关），第二个页签按出现页数排全站关键词频次；可筛「有关键词 / 没有关键词 / 同组重复 / 关键词 5 个以上」。只做盘点，不加排名类规则。
+- 工具条「外链」：把下一页指向站外的链接单独收一张表 `audit_external`（来源页 / 目标 URL / 锚文本 / nofollow / rel / 位置），按目标 URL 聚合出链接数、来源页数、nofollow 数，可筛「带 nofollow」「只链了一次」「多页都链」；外链不入内链图、不参与内链权重，nofollow 外链也照样记账（不受抓取时是否跟随 rel 影响）。
+- 工具条「Sitemap 覆盖」：Sitemap 声明的 URL 与实际抓取结果做双向差集（抓到但未声明 / 声明但未抓到 / 声明但不可索引），可现场拉 sitemap.xml（自动展开 sitemapindex）再对比。
+- 除问题清单外，工具条还有「重复内容」：把完全相同 / 近似重复的页面聚成组，按组看成员与相似度。
+- v6.22 修正了问题归属：标题结构、URL 形式、安全响应头、社交标签等十几类问题之前会把整站都记到最后一个抓到的页面上（CSP 报 5 条其实全是同一个 URL），现在各记各的页面，逐页追踪才对得上。
+- 规则总量 210 条；对标 Screaming Frog 的 195 个 issue 键（其中 14 个是汇总键，真实规则面 181 条）见 `docs/SF_ALIGNMENT.md`，自检跑 `python tools/sf_parity.py --check`。
+- 无障碍：可勾选渲染时跑 axe-core（WCAG 2.0/2.1 A/AA + best-practice），违规按致命/严重/中等/轻微分级，进「axe 无障碍违规」问题，Excel 多一页「无障碍(axe)」。
+- 「检索」：全文按词查全站正文（FTS5 索引 + jieba 分词，bm25 排序、命中片段直接列出，对应 SF 的 Lucene 索引检索），也可切到正则跨 URL/标题/描述/H1/canonical/抽取列搜。
+- 资源统计：每页外链 JS/CSS 数、资源清单表（Excel「资源清单」页，按被引用页数排序）。
+- 自定义 JS：渲染模式下可填一段表达式（如取 .price 文本），结果进「自定义JS」抽取列。
+- 命令行：`python -m core.audit.cli --site https://x.com --excel out.xlsx`，同样支持列表 / Sitemap / 渲染 / CSV / sitemap 导出，可挂计划任务。
+- 断点续抓：抓取队列落 `audit_queue` 表，中断或被 URL 上限截断的抓取，点「继续未完成」接着抓，已抓过的页面不重抓、不产生重复记录。
+- 「站点结构」：把 URL 路径折成目录树，每层显示页面数与问题数，一眼看出哪个栏目最大、问题最集中。
+- PDF 解析：遇到 PDF 直接取页数、标题与正文词数（pypdf），并给出「PDF 页面（无 HTML 版本）」提示；链接位置识别 nav / header / footer / main / aside，内链分布表新增「主要位置」列。
+- 自动节流：429 / 503 按 Retry-After 或指数退避重试（次数可设），被限流的页面会提示，适合大规模抓取时防封。
+- 「分段」：自定义 URL 正则分组，按段看 URL 数、索引状态、错误页与问题分布，可导出两页 Excel。
+- 报告品牌化：设置里填报告标题与客户名，导出 Excel 首屏生成封面，交付客户更直接。
+- 抓取可走 HTTP/HTTPS 代理，也可忽略证书错误（自签证书站点）。
+- 内容近似重复：抓取时给每页算 64 位 SimHash 指纹，诊断阶段用分段桶 + 汉明距离（≤3）找出高度相似的页面，避免改个标题就重复收录。
+- 移动与无障碍基础检查：meta viewport 缺失、表单输入框没有 label / aria-label、iframe 没有 title、按钮无文字，Excel 多一页「移动与无障碍」。
+- 报告带图表页：导出的 Excel 多一页「分布图」，状态码、内链深度、问题类型 Top 10 三张原生 Excel 条形图直接摆在数据旁边，客户能改数据、换图型、贴进月报，不用再截图。
+- 底层改成成熟库：近似重复用 `datasketch` 的 MinHash + LSH（中文先经 `jieba` 分词，对应 SF 的 minhash / hanlp），站点图布局用 `networkx` 的 Fruchterman-Reingold，不再自己写哈希分桶和斥力迭代。
+- 拼写 / 可读性 / 语种：英文页用 `pyspellchecker` 查拼写、`textstat` 算 Flesch 阅读难度与年级，`langdetect` 识别实际语种并与 HTML lang 比对；问题清单多「拼写错误」「可读性偏低」「语言声明不符」，Excel 多一页「可读性」。
+- 结构化数据：`extruct` 解析 JSON-LD / Microdata / RDFa，按 schema.org 常见类型（Article、Product、BreadcrumbList、FAQPage、Event 等）检查必填项，缺项报「结构化数据错误」，Excel 多一页「结构化数据」。
+
+能力对标与后续版本计划见 `docs/PARITY.md`。
+
 ## 关键词库与数据
 
 关键词库保存在：
@@ -191,7 +259,22 @@ Excel 的“命中明细”按每条命中记录展开，类型列有四种底�
 - 作者：aromer
 - GitHub：@TD-yios
 - 地址：https://github.com/TD-yios
-- 版本：v3.4.0
+- **Sitemap 覆盖校验（v5.1）**：以 Sitemap 为起点抓取时，落地 `audit_sitemap` 表，新增 4 条校验——可索引页面不在 Sitemap、Sitemap 里的孤岛 URL（本次没爬到）、Sitemap 含不可索引页（4xx/5xx/noindex）、同一 URL 出现在多个 Sitemap。非 Sitemap 抓取不会产生噪音。
+- **HTML 结构与 Canonical 细节（v5.2）**：11 条新规则——缺 head/body、doctype 异常、缺 meta charset、缺 meta viewport、title 在 head 外、canonical 在 head 外/相对路径/带锚点/指向不可索引页/目标无内链。解析器新增 has_head/has_body/doctype/charset/title_in_head/canonical_raw 等字段。
+- **分页序列校验（v5.3）**：5 条新规则——分页成环、分页顺序错误（next 页的 prev 不回指）、分页状态码异常、分页未被链接（inlinks=0）、同一页多个 rel=next/prev。
+- **OG 分享图与链接安全（v5.4）**：9 条新规则——OG 图 404 / 相对路径 / 超 5MB / 尺寸不符、OG 标签在 head 外、OG 标题/描述重复、JS 伪链接、target=_blank 缺 noopener。新增 `core/audit/ogimg.py` 实际探测分享图状态、体积和像素尺寸。
+- **AMP 与 Sitemap 限额（v5.5）**：4 条新规则——AMP 状态码异常、AMP 页面不可索引、Sitemap 超 50MB、Sitemap 超 50000 条 URL；Sitemap 体积与条目数在导入时记录，抓取被截断时不再误报孤岛。
+- **锚点与指令（v5.6）**：4 条新规则——锚点失效（`#id` 在目标页不存在）、H1 用图片 alt 顶替、robots 里的 unavailable_after、正文泄漏 JS 代码；新增 `audit_fragments` 表按目标页比对 id。
+- **软 404 与表单安全（v5.7）**：2 条新规则——软 404（200 但标题/H1 是 404 文案且正文极短）、HTTP 页面含表单。
+- **HTML 统计（v5.8）**：新增 `audit_html_stats` 表、审计页「HTML 统计」弹窗（标签/Class/ID 三个页签，列出现页数与总次数）与 Excel「HTML 统计」页，对应 SF 的 html_tags / html_classes / html_ids 三个 tab。
+- **被 Canonical 化与重复路径（v5.9）**：2 条新规则——本页 canonical 指向另一个 200 页（自我降权）、URL 路径出现连续重复目录；同时把 canonicalised / repetitive_path / over_x_chars / amp_missing_canonical 四个 🟡 转 ✅。
+- **标题层级与图片尺寸（v6.0）**：2 条新规则——标题层级跳跃（H2 直接跳 H4/H5）、图片缺 width/height（CLS 风险）；同时把 h2 / images 两个 tab 从 🟡 转 ✅。
+- **官方文案与阈值对齐**：从 SF 安装包抽出 351 条官方问题说明与修复建议（中英双语），106 条规则已对上；页面体积阈值 500KB→2MB、正文过少 150→200 词按官方定义修正。
+- **长度阈值**：按 SF 首选项默认值新增 H1 过长（>70 字符）、H2 过长（>70）、图片 Alt 文本过长（>100）；long_h1 / long_h2 两个过滤项转 ✅。
+- **反编译对齐**：CFR 反编译 SF 配置类，取到官方阈值默认值与软 404 真实实现；软 404 改为 37 条短语 + 500 词阈值 + /404 直判；标题过短 30、描述 155/70 三个阈值同时纠正。
+- **锚文本与判重对齐**：新增「非描述性锚文本」（SF 13 条默认短语 + 中文补充，整段匹配、跳过自链接）；完全重复 / 近似重复按 SF `onlyIndexableForDuplicates` 只覆盖可索引页面。
+- **图片体积**：「图片体积过大」按 SF 100KB 阈值判定；探测为可选项（设置里勾选，每图一次 HEAD / Range 兜底），默认关闭以免拖慢抓取。
+- 版本：v6.5.0
 - 版权：© 2026 aromer，MIT License
 - 运行日志：`%LOCALAPPDATA%\IndexChecker\logs`
 
@@ -340,3 +423,7 @@ index-checker/
 **Q：能定时跑吗？**
 
 可以，用命令行方式配合 Windows 任务计划程序，例如每天 9 点执行 `runner.py --config ...`。
+
+
+- 「分布」面板：状态码、索引状态、内链深度、问题类型 Top 10、响应时间、页面体积六张横向条形图，可导出 PNG。
+- 「站点图」：页面当节点、内链当边，力导向布局；按问题等级着色、按内链数放大，滚轮缩放、拖动平移、悬停看 URL 与问题数、双击打开页面。v6.19 起连线按锚文本质量着色（全是通用词/空锚＝红、过半非描述＝黄、正常＝灰），可一键切回单色；下方「坏边排行」列出源→目标、内链数、非描述性占比与主要锚文本，点一行即在图上高亮那条边，悬停连线也能看到锚文本明细。

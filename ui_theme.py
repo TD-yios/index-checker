@@ -516,7 +516,8 @@ _DARK = {
     "BRAND_PALETTE": ["#F5B23C", "#7AA0FF", "#3FCE93", "#A78BEF", "#EF7C77", "#3FC0E0"],
 }
 
-_THEME_MODULES = {"ui_theme", "ui_shared", "ui_library", "ui_pages", "ui_query", "ui_dialogs", "app"}
+_THEME_MODULES = {"ui_theme", "ui_shared", "ui_library", "ui_pages", "ui_query", "ui_dialogs",
+                  "ui_audit", "app"}
 _THEME = "light"
 
 
