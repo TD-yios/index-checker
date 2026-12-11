@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .browser import select_browser
-from .config import ENGINE_LABEL, JobConfig, normalize_domain
+from .config import ENGINE_LABEL, JobConfig, normalize_domain, normalize_url_key
 from .engines import KIND_LABEL, UA, ResultItem, calc_global_rank, decode_wrapped_url, get_engine, judge_hit
 from .report import write_reports
 
@@ -444,13 +444,16 @@ def _job_tasks(cfg: JobConfig) -> list[dict[str, Any]]:
                 "keyword": str(item.get("keyword") or "").strip(),
                 "target_url": url,
                 "target_domain": normalize_domain(url),
+                "exact_url": normalize_url_key(url) if cfg.lock_target_url else "",
                 "library_id": item.get("library_id"),
             })
         return [t for t in tasks if t["keyword"] and t["target_domain"]]
     target = normalize_domain(cfg.target_domain)
     return [
         {"brand": "", "keyword": kw, "target_url": cfg.target_domain,
-         "target_domain": target, "library_id": None}
+         "target_domain": target,
+         "exact_url": normalize_url_key(cfg.target_domain) if cfg.lock_target_url else "",
+         "library_id": None}
         for kw in cfg.keywords if kw and target
     ]
 
@@ -661,7 +664,10 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                     hits_this_page = []
                     if items:
                         for item in items:
-                            matched, hit_url = judge_hit(item, target, engine_name)
+                            if cfg.organic_only and item.kind != "organic":
+                                continue
+                            matched, hit_url = judge_hit(item, target, engine_name,
+                                                         task.get("exact_url", ""))
                             if matched:
                                 global_rank = None
                                 if item.kind == "organic" and item.rank:

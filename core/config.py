@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -30,6 +31,8 @@ class JobConfig:
     max_pages: int = 3
     results_per_page: int = 10
     stop_on_hit: bool = True
+    organic_only: bool = False       # 只认自然结果：广告 / 品牌专区 / 聚合卡片不算命中
+    lock_target_url: bool = False    # 目标 URL 锁定具体链接：只认这一页，不按整域匹配
     screenshot_on_hit: bool = True
     screenshot_all_pages: bool = False
     save_html: bool = False
@@ -79,7 +82,7 @@ class JobConfig:
                 setattr(cfg, key, int(d[key]))
         for key in (
             "stop_on_hit", "screenshot_on_hit", "screenshot_all_pages",
-            "save_html", "headless", "humanize",
+            "save_html", "headless", "humanize", "organic_only", "lock_target_url",
         ):
             if d.get(key) is not None:
                 setattr(cfg, key, bool(d[key]))
@@ -133,6 +136,34 @@ def normalize_domain(raw: str) -> str:
         s = s[4:]
     s = s.strip(".")
     return s
+
+
+def normalize_url_key(raw: str) -> str:
+    """把 URL 归一成 host/path 形式的比对键。
+
+    锁定具体链接时用：协议（http/https）、www. 前缀、末尾斜杠、查询参数、
+    锚点都不参与比较，其余路径大小写原样保留。
+    """
+    s = (raw or "").strip()
+    if not s:
+        return ""
+    if "://" not in s:
+        s = "https://" + s
+    try:
+        p = urllib.parse.urlparse(s)
+    except Exception:
+        return ""
+    host = (p.hostname or "").lower().strip(".")
+    if not host:
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    path = p.path or "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    if len(path) > 1:
+        path = path.rstrip("/") or "/"
+    return host + path
 
 
 def host_matches(host: str, target: str) -> bool:

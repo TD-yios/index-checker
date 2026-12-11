@@ -653,6 +653,16 @@ class QueryConfigDialog(QDialog):
         self.headless.setToolTip("不弹出浏览器窗口，速度更快；关闭后可以看到查询过程")
         form.addWidget(self.headless, 2, 3)
 
+        self.organic_only = QCheckBox("只查自然排名（屏蔽广告 / 品牌专区）")
+        self.organic_only.setChecked(bool(defaults.get("organic_only", False)))
+        self.organic_only.setToolTip("竞价广告、品牌专区、聚合卡片一律不算命中；排名只按自然结果计算")
+        form.addWidget(self.organic_only, 5, 0, 1, 2)
+
+        self.lock_target = QCheckBox("目标 URL 锁定具体链接")
+        self.lock_target.setChecked(bool(defaults.get("lock_target_url", False)))
+        self.lock_target.setToolTip("按目标 URL 的完整路径比对，只认这一页；不勾选则整个域名都算命中")
+        form.addWidget(self.lock_target, 5, 2, 1, 2)
+
         self.humanize = QCheckBox("模拟人工搜索")
         self.humanize.setChecked(bool(defaults.get("humanize", True)))
         self.humanize.setToolTip("先访问预热页/引擎首页，再输入关键词回车；更接近真人，每个词多花 2–5 秒")
@@ -807,6 +817,8 @@ class QueryConfigDialog(QDialog):
             "pages": self.pages_spin.value(),
             "headless": self.headless.isChecked(),
             "stop_on_hit": self.stop_on_hit.isChecked(),
+            "organic_only": self.organic_only.isChecked(),
+            "lock_target_url": self.lock_target.isChecked(),
             "screenshot_all": self.screenshot_all.isChecked(),
             "outdir": self.outdir_edit.text().strip() or str(default_outdir()),
             "delay": self.delay_spin.value(),
