@@ -456,6 +456,8 @@ class MainWindow(QMainWindow):
             engines=engines,
             max_pages=int(values.get("pages") or 2),
             stop_on_hit=bool(values.get("stop_on_hit", True)),
+            organic_only=bool(values.get("organic_only", False)),
+            lock_target_url=bool(values.get("lock_target_url", False)),
             screenshot_all_pages=bool(values.get("screenshot_all", False)),
             headless=bool(values.get("headless", True)),
             delay_min=delay_avg * 0.7,

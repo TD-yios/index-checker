@@ -6,7 +6,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from .config import host_matches
+from .config import host_matches, normalize_url_key
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -535,8 +535,13 @@ def get_engine(name: str) -> BaseEngine:
     return ENGINES[name]
 
 
-def judge_hit(item: ResultItem, target: str, engine: str) -> tuple[bool, str]:
-    """判定某个结果项是否属于目标域名：真实 URL 优先，可见域名文本兜底。"""
+def judge_hit(item: ResultItem, target: str, engine: str,
+              exact_url: str = "") -> tuple[bool, str]:
+    """判定结果项是否命中目标。
+
+    exact_url 非空表示「锁定具体链接」：host + 路径必须与目标页一致才算命中，
+    不再把同域名的其它页面算进来；为空时沿用整域匹配（真实 URL 优先，可见域名兜底）。
+    """
     urls = []
     if item.real_url:
         urls.append(item.real_url)
@@ -544,6 +549,12 @@ def judge_hit(item: ResultItem, target: str, engine: str) -> tuple[bool, str]:
     if item.href:
         urls.append(decode_wrapped_url(item.href, engine))
     urls.extend(decode_wrapped_url(u, engine) for u in item.links)
+
+    if exact_url:
+        for u in urls:
+            if normalize_url_key(u) == exact_url:
+                return True, u
+        return False, ""
 
     for u in urls:
         h = hostname_of(u)
