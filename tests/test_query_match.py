@@ -40,7 +40,7 @@ class JudgeHitDomainTest(unittest.TestCase):
         self.assertTrue(ok)
 
     def test_domain_mode_rejects_other_site(self):
-        ok, _ = judge_hit(item("https://example.com/"), "example.com", "baidu")
+        ok, _ = judge_hit(item("https://other-site.test/"), "example.com", "baidu")
         self.assertFalse(ok)
 
 
