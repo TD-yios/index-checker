@@ -98,7 +98,7 @@ class FakeSession:
     def dismiss_overlays(self) -> None:
         return None
 
-    def enrich(self, items) -> None:
+    def enrich(self, items, target: str = "") -> None:
         return None
 
     def capture(self, path: Path, hits=None):

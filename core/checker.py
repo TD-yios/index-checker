@@ -322,8 +322,35 @@ class BrowserSession:
         except Exception:
             return ""
 
-    def enrich(self, items: list[ResultItem]) -> None:
+    def _resolve_goto(self, url: str) -> str:
+        """谷歌 /goto?url=CAES... 是加密串，只能开临时页跟一次跳转拿真实地址。"""
+        page = None
+        try:
+            page = self.ctx.new_page()
+            page.goto(url, wait_until="commit", timeout=8000)
+            for _ in range(12):
+                if "google." not in page.url and "/goto?" not in page.url:
+                    return page.url
+                page.wait_for_timeout(250)
+            return ""
+        except Exception:
+            return ""
+        finally:
+            if page is not None:
+                try:
+                    page.close()
+                except Exception:
+                    pass
+
+    def enrich(self, items: list[ResultItem], target: str = "") -> None:
         for item in items:
+            if self.name == "google" and item.href and "/goto?" in item.href:
+                # 只在可见域名就是目标站时才还原（每页通常 1–3 条），避免整页 10 条各开一次临时页
+                if target and target in (item.display or "").lower():
+                    resolved = self._resolve_goto(item.href)
+                    if resolved:
+                        item.real_url = resolved
+                continue
             if item.real_url and "baidu.com/link" not in item.real_url:
                 continue
             if item.href and "baidu.com/link" in item.href:
@@ -644,8 +671,8 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                                 for parse_attempt in range(2):
                                     raw = sess.page.evaluate(sess.engine.extract_js()) or []
                                     items = sess.engine.parse_items(raw)
-                                    sess.enrich(items)
-                                    if (sess.name == "toutiao" and parse_attempt == 0
+                                    sess.enrich(items, target)
+                                    if (sess.name in ("toutiao", "bing") and parse_attempt == 0
                                             and not any(i.kind == "organic" for i in items)):
                                         sess.page.wait_for_timeout(1500)
                                         continue
