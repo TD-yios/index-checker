@@ -28,6 +28,7 @@ from core.config import ENGINE_LABEL, JobConfig
 from core.library import KeywordLibrary
 from ui_audit import AuditPage
 from ui_dialogs import AboutDialog, QueryConfigDialog
+from ui_history import HistoryPage
 from ui_library import LibraryPage
 from ui_pages import DashboardPage, ReportsPage
 from ui_query import QueryPage
@@ -69,6 +70,7 @@ class MainWindow(QMainWindow):
         self.library = KeywordLibrary()
         self._migrate_library_once()
         self.library.reset_stale_running()
+        self.library.reset_stale_query_runs()
         self._report_dirs = self._load_report_dirs()
         self.logger = RunLogger()
 
@@ -77,6 +79,7 @@ class MainWindow(QMainWindow):
         self.last_outdir = ""
         self.last_report = ""
         self._run_ids: list[int] = []
+        self._history_run_id = 0
         self._run_stats: dict[int, dict] = {}
         self._fatal_message = ""
         self._saw_done = False
@@ -133,6 +136,7 @@ class MainWindow(QMainWindow):
             ("library", "关键词库"),
             ("query", "查询任务"),
             ("reports", "报告中心"),
+            ("history", "查询历史"),
             ("audit", "整站审计"),
             ("submit", "URL 提交"),
         ]
@@ -193,6 +197,7 @@ class MainWindow(QMainWindow):
         self.dashboard_page = DashboardPage(self)
         self.query_page = QueryPage(self)
         self.reports_page = ReportsPage(self)
+        self.history_page = HistoryPage(self)
         self.audit_page = AuditPage(self)
         self.submit_page = SubmitPage(self)
         self.pages = {
@@ -200,6 +205,7 @@ class MainWindow(QMainWindow):
             "library": self.library_page,
             "query": self.query_page,
             "reports": self.reports_page,
+            "history": self.history_page,
             "audit": self.audit_page,
             "submit": self.submit_page,
         }
@@ -261,6 +267,7 @@ class MainWindow(QMainWindow):
         self.library_page.update_mode_label()
         self.dashboard_page.refresh()
         self.reports_page.refresh()
+        self.history_page.refresh()
         self.query_page._render_all()
         self.submit_page.refresh()
         if not self.audit_page.is_running():
@@ -291,6 +298,7 @@ class MainWindow(QMainWindow):
         self.library_page.refresh()
         self.dashboard_page.refresh()
         self.reports_page.refresh()
+        self.history_page.refresh()
         self.submit_page.refresh()
 
     def switch_page(self, key: str) -> None:
@@ -308,6 +316,8 @@ class MainWindow(QMainWindow):
             self.library_page.update_mode_label()
         elif key == "reports":
             self.reports_page.refresh()
+        elif key == "history":
+            self.history_page.refresh()
         elif key == "audit" and not self.audit_page.is_running():
             self.audit_page.refresh()
         elif key == "submit":
@@ -486,6 +496,11 @@ class MainWindow(QMainWindow):
         payload = asdict(cfg)
         config_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
+        self._history_run_id = self.library.start_query_run(
+            keyword_count=len(records), engine_count=len(enabled),
+            task_count=len(records) * len(enabled), output_dir=str(run_dir),
+            engines=enabled,
+        )
         self._run_ids = ids
         self._run_stats = {}
         self._fatal_message = ""
@@ -536,6 +551,7 @@ class MainWindow(QMainWindow):
         self.logger.write(ev)
         etype = ev.get("type")
         if etype == "task_done":
+            self.library.record_query_result(self._history_run_id, ev)
             rid = ev.get("library_id")
             if rid:
                 st = self._run_stats.setdefault(int(rid), {"statuses": [], "summaries": [], "engines": []})
@@ -593,6 +609,17 @@ class MainWindow(QMainWindow):
                     "type": "fatal",
                     "message": self._fatal_message or f"查询进程未返回完成事件（{code}）",
                 })
+        if self._history_run_id:
+            if self._saw_done:
+                history_status = "completed"
+            elif self.stop_requested or self.query_page._stopping:
+                history_status = "stopped"
+            else:
+                history_status = "error"
+            self.library.finish_query_run(
+                self._history_run_id, history_status, self._fatal_message
+            )
+            self._history_run_id = 0
         stop_requested = self.stop_requested
         self.stop_requested = False
         self.side_run.setText("当前没有查询")
@@ -605,6 +632,7 @@ class MainWindow(QMainWindow):
         self.library_page.refresh()
         self.dashboard_page.refresh()
         self.reports_page.refresh()
+        self.history_page.refresh()
 
     def closeEvent(self, event) -> None:
         if self.is_running():

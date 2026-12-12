@@ -49,6 +49,23 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(query.engine_checks["baidu"].objectName(), "EngineCheck")
         self.assertEqual(window.query_page.results.columnCount(), 11)
         self.assertIn("submit", window.nav_buttons)
+        self.assertIn("history", window.nav_buttons)
+        self.assertEqual(window.history_page.run_table.columnCount(), 5)
+        self.assertEqual(window.history_page.result_table.columnCount(), 7)
+        run_id = window.library.start_query_run(
+            1, 1, 1, str(Path(self.tmp.name) / "query-out"), ["baidu"]
+        )
+        window.library.record_query_result(run_id, {
+            "brand": "测试品牌", "keyword": "词1", "engine": "baidu",
+            "engine_label": "百度", "target_url": "https://www.example.com/",
+            "status": "hit", "summary": "自然 #3", "hit_count": 1,
+            "natural_global_rank": 3,
+        })
+        window.library.finish_query_run(run_id, "completed")
+        window.history_page.refresh()
+        self.assertEqual(window.history_page.run_table.rowCount(), 1)
+        self.assertEqual(window.history_page.result_table.rowCount(), 1)
+        self.assertEqual(window.history_page.result_table.item(0, 5).text(), "首次命中")
         self.assertEqual(window.submit_page.account_table.columnCount(), 7)
         self.assertEqual(window.submit_page.batch_btn.text(), "批量导入 CK")
         self.assertIn("CK 自动切换", window.submit_page.auto_switch_check.text())

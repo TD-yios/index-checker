@@ -75,6 +75,40 @@ class KeywordLibrary:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS query_runs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                started_at TEXT NOT NULL,
+                finished_at TEXT DEFAULT '',
+                status TEXT DEFAULT 'running',
+                keyword_count INTEGER DEFAULT 0,
+                engine_count INTEGER DEFAULT 0,
+                task_count INTEGER DEFAULT 0,
+                output_dir TEXT DEFAULT '',
+                engines TEXT DEFAULT '',
+                note TEXT DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS query_results (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id INTEGER NOT NULL,
+                library_id INTEGER DEFAULT 0,
+                brand TEXT DEFAULT '',
+                keyword TEXT DEFAULT '',
+                target_url TEXT DEFAULT '',
+                engine TEXT DEFAULT '',
+                engine_label TEXT DEFAULT '',
+                status TEXT DEFAULT '',
+                summary TEXT DEFAULT '',
+                hit_count INTEGER DEFAULT 0,
+                first_page TEXT DEFAULT '',
+                first_rank TEXT DEFAULT '',
+                natural_first_page TEXT DEFAULT '',
+                natural_global_rank TEXT DEFAULT '',
+                checked_at TEXT DEFAULT '',
+                UNIQUE(run_id, brand, keyword, engine)
+            );
+            CREATE INDEX IF NOT EXISTS idx_query_results_run ON query_results(run_id);
+            CREATE INDEX IF NOT EXISTS idx_query_results_keyword ON query_results(brand, keyword);
+            CREATE INDEX IF NOT EXISTS idx_query_runs_started ON query_runs(started_at);
             """
         )
         self.conn.commit()
@@ -418,6 +452,98 @@ class KeywordLibrary:
             (now, status, summary, engine, int(record_id)),
         )
         self.conn.commit()
+
+    # ---------------- 查询历史 ----------------
+    def start_query_run(self, keyword_count: int, engine_count: int,
+                        task_count: int, output_dir: str,
+                        engines: Iterable[str]) -> int:
+        """开始一批查询，返回 run_id；后续每条 task_done 都挂到这个批次。"""
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cur = self.conn.execute(
+            "INSERT INTO query_runs(started_at, status, keyword_count, engine_count, "
+            "task_count, output_dir, engines) VALUES(?,?,?,?,?,?,?)",
+            (now, "running", int(keyword_count), int(engine_count), int(task_count),
+             str(output_dir or ""), json.dumps(list(engines), ensure_ascii=False)),
+        )
+        self.conn.commit()
+        return int(cur.lastrowid or 0)
+
+    def record_query_result(self, run_id: int, event: dict[str, Any]) -> None:
+        """把核心进程的 task_done 事件落成一条历史结果；同键重复事件覆盖。"""
+        if not run_id:
+            return
+        brand = str(event.get("brand") or "").strip()
+        keyword = str(event.get("keyword") or "").strip()
+        engine = str(event.get("engine") or "").strip()
+        if not brand or not keyword or not engine:
+            return
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.conn.execute(
+            "INSERT INTO query_results(run_id, library_id, brand, keyword, target_url, "
+            "engine, engine_label, status, summary, hit_count, first_page, first_rank, "
+            "natural_first_page, natural_global_rank, checked_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(run_id, brand, keyword, engine) DO UPDATE SET "
+            "library_id=excluded.library_id, target_url=excluded.target_url, "
+            "engine_label=excluded.engine_label, status=excluded.status, "
+            "summary=excluded.summary, hit_count=excluded.hit_count, "
+            "first_page=excluded.first_page, first_rank=excluded.first_rank, "
+            "natural_first_page=excluded.natural_first_page, "
+            "natural_global_rank=excluded.natural_global_rank, checked_at=excluded.checked_at",
+            (
+                int(run_id), int(event.get("library_id") or 0), brand, keyword,
+                str(event.get("target_url") or ""), engine,
+                str(event.get("engine_label") or engine), str(event.get("status") or ""),
+                str(event.get("summary") or ""), int(event.get("hit_count") or 0),
+                str(event.get("first_page") or ""), str(event.get("first_rank") or ""),
+                str(event.get("natural_first_page") or ""),
+                str(event.get("natural_global_rank") or ""), now,
+            ),
+        )
+        self.conn.commit()
+
+    def finish_query_run(self, run_id: int, status: str, note: str = "") -> None:
+        if not run_id:
+            return
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.conn.execute(
+            "UPDATE query_runs SET finished_at=?, status=?, note=? WHERE id=?",
+            (now, str(status or "completed"), str(note or ""), int(run_id)),
+        )
+        self.conn.commit()
+
+    def reset_stale_query_runs(self) -> int:
+        """上次进程异常退出时，把 running 批次标成 interrupted，避免永远显示进行中。"""
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        cur = self.conn.execute(
+            "UPDATE query_runs SET status='interrupted', finished_at=?, "
+            "note=CASE WHEN note='' THEN '上次查询未完成' ELSE note END "
+            "WHERE status='running'",
+            (now,),
+        )
+        self.conn.commit()
+        return int(cur.rowcount or 0)
+
+    def query_runs(self, limit: int = 80) -> list[dict[str, Any]]:
+        limit = max(1, min(500, int(limit or 80)))
+        rows = self.conn.execute(
+            "SELECT r.*, "
+            "(SELECT COUNT(*) FROM query_results x WHERE x.run_id=r.id) AS result_count, "
+            "(SELECT COUNT(*) FROM query_results x WHERE x.run_id=r.id AND x.status='hit') AS hit_count, "
+            "(SELECT COUNT(*) FROM query_results x WHERE x.run_id=r.id AND x.status='miss') AS miss_count, "
+            "(SELECT COUNT(*) FROM query_results x WHERE x.run_id=r.id AND x.status='error') AS error_count "
+            "FROM query_runs r ORDER BY r.id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def query_run_results(self, run_id: int) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM query_results WHERE run_id=? "
+            "ORDER BY brand COLLATE NOCASE, keyword COLLATE NOCASE, engine",
+            (int(run_id),),
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     def seed_from_last_config(self, config_path: Path | None = None) -> int:
         if self.count() > 0:
