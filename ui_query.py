@@ -8,7 +8,7 @@ from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QHBoxLayout, QHeaderView, QLabel,
-    QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem,
+    QMenu, QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget, QPlainTextEdit,
 )
 
@@ -152,6 +152,8 @@ class QueryPage(QWidget):
         self.results.setWordWrap(False)
         self.results.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.results.cellDoubleClicked.connect(self._open_cell)
+        self.results.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.results.customContextMenuRequested.connect(self._results_menu)
         self._setup_table(self.results, [90, 150, 180, 82, 42, 90, 52, 250, 64, 64, 70])
         self.results.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.stack.addWidget(self.results)
@@ -422,6 +424,21 @@ class QueryPage(QWidget):
         self.hit_summary.setText(
             f"命中 {total_hits} · 命中任务 {hit_tasks} · 页面 {len(self.page_events)}"
         )
+
+    def _results_menu(self, pos) -> None:
+        row = self.results.rowAt(pos.y())
+        if row < 0:
+            return
+        item = self.results.item(row, 2)
+        url = item.text().strip() if item else ""
+        if not url.startswith(("http://", "https://")):
+            return
+        menu = QMenu(self)
+        action = menu.addAction("加入 URL 提交")
+        if menu.exec(self.results.viewport().mapToGlobal(pos)) == action:
+            page = getattr(self.main, "submit_page", None)
+            if page is not None:
+                page.add_urls([url])
 
     def _open_cell(self, row: int, col: int) -> None:
         if col in (8, 9, 10):

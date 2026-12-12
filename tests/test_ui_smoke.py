@@ -29,6 +29,7 @@ class UiSmokeTests(unittest.TestCase):
 
     def test_main_window_and_dialogs(self) -> None:
         from app import MainWindow
+        from ui_submit import AccountDialog
         from ui_dialogs import (
             AboutDialog, BrandDialog, BrandRenameDialog, ImportDialog, KeywordDialog,
             QueryConfigDialog,
@@ -47,6 +48,21 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(query.outdir_edit.toolTip(), query.outdir_edit.text())
         self.assertEqual(query.engine_checks["baidu"].objectName(), "EngineCheck")
         self.assertEqual(window.query_page.results.columnCount(), 11)
+        self.assertIn("submit", window.nav_buttons)
+        self.assertEqual(window.submit_page.account_table.columnCount(), 7)
+        account_dlg = AccountDialog(window.submit_page.store, parent=window)
+        self.assertEqual(account_dlg.engine_combo.count(), 4)
+        self.assertFalse(account_dlg.key_location_edit.isVisible())
+        self.assertEqual(account_dlg.import_ck_btn.text(), "导入 CK")
+        self.assertIsNotNone(account_dlg.import_ck_btn.menu())
+        account_dlg.engine_combo.setCurrentIndex(
+            account_dlg.engine_combo.findData("baidu_ck")
+        )
+        self.assertTrue(account_dlg.import_ck_btn.isVisibleTo(account_dlg))
+        account_dlg.engine_combo.setCurrentIndex(
+            account_dlg.engine_combo.findData("bing")
+        )
+        self.assertFalse(account_dlg.import_ck_btn.isVisibleTo(account_dlg))
         self.assertFalse(query.values()["screenshot_suggest"])
         library = window.pages["library"]
         self.assertEqual(library.table.columnCount(), 5)
