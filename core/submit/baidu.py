@@ -87,11 +87,11 @@ class BaiduCKSubmitter(Submitter):
             errors.append("CK 需要包含 BDUSS（从已登录百度的浏览器复制完整 Cookie）")
         return errors
 
-    def test_connection(self) -> str:
+    def check_login(self) -> str:
+        """只检查 CK 登录态，不重复校验代理出口。"""
         errors = self.validate()
         if errors:
             raise ValueError("；".join(errors))
-        ip = verify_egress(self.account, self.session)
         try:
             response = self.session.get(
                 "https://ziyuan.baidu.com/linksubmit/index",
@@ -105,8 +105,16 @@ class BaiduCKSubmitter(Submitter):
         text = response.text or ""
         if _looks_logged_out(text, final_url):
             raise ValueError("CK 已失效或未登录，请重新复制百度账号 Cookie")
+        return "CK 登录态可用"
+
+    def test_connection(self) -> str:
+        errors = self.validate()
+        if errors:
+            raise ValueError("；".join(errors))
+        ip = verify_egress(self.account, self.session)
+        message = self.check_login()
         tail = f"；出口 IP {ip}" if ip else ""
-        return f"CK 登录态可用{tail}"
+        return f"{message}{tail}"
 
     def submit(self, urls: list[str]) -> list[SubmitResult]:
         results: list[SubmitResult] = []

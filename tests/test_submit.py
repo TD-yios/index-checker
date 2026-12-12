@@ -369,3 +369,161 @@ class StoreTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BaiduCKLoginCheckTests(unittest.TestCase):
+    def test_login_check_reports_logged_out(self):
+        session = FakeSession([FakeResponse(text="<html>请登录百度账号</html>")])
+        sub = BaiduCKSubmitter({
+            "site": "https://example.com", "credential": "BDUSS=abc",
+        }, session=session)
+        with self.assertRaises(ValueError) as ctx:
+            sub.check_login()
+        self.assertIn("CK 已失效", str(ctx.exception))
+
+
+class CKPreflightTests(unittest.TestCase):
+    def test_expired_ck_skips_all_urls_without_submit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "pre.db"
+            store = SubmitStore(db)
+            account_id = store.save_account({
+                "engine": "baidu_ck", "label": "CK",
+                "site": "https://example.com", "credential": "BDUSS=abc",
+            })
+            calls: list[dict] = []
+
+            class LoginFailDummy:
+                max_batch = 1
+
+                def validate(self):
+                    return []
+
+                def check_login(self):
+                    raise ValueError("CK 已失效或未登录")
+
+                def submit(self, urls):
+                    raise AssertionError("预检失败后不应提交")
+
+            with patch("core.submit.worker.build_session", return_value=object()), \
+                 patch("core.submit.worker.verify_egress", return_value="1.2.3.4"), \
+                 patch("core.submit.worker.build_submitter", return_value=LoginFailDummy()):
+                submit_accounts(
+                    db, [account_id],
+                    ["https://example.com/a", "https://example.com/b"],
+                    calls.append, threading.Event(),
+                )
+            items = store.recent_items(10)
+            self.assertEqual(len(items), 2)
+            self.assertTrue(all(i["status"] == "skipped" for i in items))
+            run = store.runs(1)[0]
+            self.assertEqual(run["status"], "failed")
+            self.assertEqual(run["skipped"], 2)
+            self.assertEqual(store.account(account_id)["status"], "ck_expired")
+            store.close()
+
+    def test_captcha_stops_remaining_ck_urls(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "cap.db"
+            store = SubmitStore(db)
+            account_id = store.save_account({
+                "engine": "baidu_ck", "label": "CK",
+                "site": "https://example.com", "credential": "BDUSS=abc",
+            })
+            calls: list[list[str]] = []
+
+            class CaptchaDummy:
+                max_batch = 1
+
+                def validate(self):
+                    return []
+
+                def check_login(self):
+                    return "CK 登录态可用"
+
+                def submit(self, urls):
+                    calls.append(urls)
+                    return [SubmitResult(urls[0], False, "failed", 200,
+                                         "触发百度安全验证，请人工处理")]
+
+            with patch("core.submit.worker.build_session", return_value=object()), \
+                 patch("core.submit.worker.verify_egress", return_value="1.2.3.4"), \
+                 patch("core.submit.worker.build_submitter", return_value=CaptchaDummy()):
+                submit_accounts(
+                    db, [account_id],
+                    [f"https://example.com/{i}" for i in range(3)],
+                    lambda _ev: None, threading.Event(),
+                )
+            self.assertEqual(len(calls), 1)
+            items = store.recent_items(10)
+            self.assertEqual(len(items), 3)
+            self.assertEqual(sum(1 for i in items if i["status"] == "failed"), 1)
+            self.assertEqual(sum(1 for i in items if i["status"] == "skipped"), 2)
+            self.assertEqual(store.account(account_id)["status"], "verification")
+            store.close()
+
+
+class WorkerStatusTests(unittest.TestCase):
+    def test_egress_mismatch_keeps_ip_mismatch_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "eg.db"
+            store = SubmitStore(db)
+            account_id = store.save_account({
+                "engine": "baidu_ck", "label": "CK",
+                "site": "https://example.com", "credential": "BDUSS=abc",
+                "proxy_url": "http://127.0.0.1:9001",
+                "expected_ip": "203.0.113.11",
+            })
+
+            class Dummy:
+                max_batch = 1
+
+                def validate(self):
+                    return []
+
+                def check_login(self):
+                    return "CK 登录态可用"
+
+                def submit(self, urls):
+                    raise AssertionError("出口校验失败后不应提交")
+
+            with patch("core.submit.worker.build_session", return_value=object()), \
+                 patch("core.submit.worker.verify_egress",
+                       side_effect=EgressMismatch("实际出口 IP 不一致")), \
+                 patch("core.submit.worker.build_submitter", return_value=Dummy()):
+                submit_accounts(db, [account_id], ["https://example.com/a"],
+                                lambda _ev: None, threading.Event())
+            self.assertEqual(store.account(account_id)["status"], "ip_mismatch")
+            items = store.recent_items(10)
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["status"], "skipped")
+            store.close()
+
+
+class WorkerAllFailedTests(unittest.TestCase):
+    def test_all_failed_marks_account_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "allfail.db"
+            store = SubmitStore(db)
+            account_id = store.save_account({
+                "engine": "baidu_token", "label": "T",
+                "site": "https://example.com", "credential": "bad",
+            })
+
+            class FailDummy:
+                max_batch = 100
+
+                def validate(self):
+                    return []
+
+                def submit(self, urls):
+                    return [SubmitResult(u, False, "failed", 400, "token 无效") for u in urls]
+
+            with patch("core.submit.worker.build_session", return_value=object()), \
+                 patch("core.submit.worker.verify_egress", return_value=""), \
+                 patch("core.submit.worker.build_submitter", return_value=FailDummy()):
+                submit_accounts(db, [account_id], ["https://example.com/a"],
+                                lambda _ev: None, threading.Event())
+            self.assertEqual(store.account(account_id)["status"], "error")
+            self.assertEqual(store.runs(1)[0]["status"], "failed")
+            store.close()
