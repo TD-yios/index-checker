@@ -31,6 +31,7 @@ from ui_dialogs import AboutDialog, QueryConfigDialog
 from ui_library import LibraryPage
 from ui_pages import DashboardPage, ReportsPage
 from ui_query import QueryPage
+from ui_submit import SubmitPage
 from ui_shared import (
     APP_VERSION, ENGINE_ORDER, RunLogger, RunnerThread, SingleInstance,
     app_data_dir, browser_summary, default_outdir, link_button, load_query_settings,
@@ -133,6 +134,7 @@ class MainWindow(QMainWindow):
             ("query", "查询任务"),
             ("reports", "报告中心"),
             ("audit", "整站审计"),
+            ("submit", "URL 提交"),
         ]
         for key, label in nav_items:
             btn = QPushButton(label)
@@ -192,12 +194,14 @@ class MainWindow(QMainWindow):
         self.query_page = QueryPage(self)
         self.reports_page = ReportsPage(self)
         self.audit_page = AuditPage(self)
+        self.submit_page = SubmitPage(self)
         self.pages = {
             "dashboard": self.dashboard_page,
             "library": self.library_page,
             "query": self.query_page,
             "reports": self.reports_page,
             "audit": self.audit_page,
+            "submit": self.submit_page,
         }
         for page in self.pages.values():
             self.stack.addWidget(page)
@@ -258,6 +262,7 @@ class MainWindow(QMainWindow):
         self.dashboard_page.refresh()
         self.reports_page.refresh()
         self.query_page._render_all()
+        self.submit_page.refresh()
         if not self.audit_page.is_running():
             self.audit_page.refresh()
 
@@ -286,6 +291,7 @@ class MainWindow(QMainWindow):
         self.library_page.refresh()
         self.dashboard_page.refresh()
         self.reports_page.refresh()
+        self.submit_page.refresh()
 
     def switch_page(self, key: str) -> None:
         page = self.pages.get(key)
@@ -304,6 +310,8 @@ class MainWindow(QMainWindow):
             self.reports_page.refresh()
         elif key == "audit" and not self.audit_page.is_running():
             self.audit_page.refresh()
+        elif key == "submit":
+            self.submit_page.refresh()
 
     def open_about(self) -> None:
         AboutDialog(self).exec()
@@ -618,6 +626,8 @@ class MainWindow(QMainWindow):
                         )
                         event.ignore()
                         return
+        self.submit_page.shutdown()
+        self.submit_page.store.close()
         self.library.close()
         event.accept()
 
