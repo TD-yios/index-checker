@@ -20,7 +20,7 @@ from core.config import ENGINE_LABEL
 from ui_theme import DOT_SIZE, FONT_MICRO, PRIMARY_DARK, STAT_STRIP_HEIGHT, plain
 
 APP_NAME = "收录查询工具"
-APP_VERSION = "6.43.0"
+APP_VERSION = "6.43.1"
 APP_AUTHOR = "aromer"
 APP_GITHUB_HANDLE = "@TD-yios"
 APP_GITHUB_URL = "https://github.com/TD-yios/index-checker"

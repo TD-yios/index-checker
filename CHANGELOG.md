@@ -1,3 +1,12 @@
+## v6.43.1
+
+- 新增「批量导入 CK」：账号表右上角按 CSV / JSON / TXT 一次导入多个百度 CK；CSV 支持 site,cookie,label,proxy_url,proxy_username,proxy_password,expected_ip 表头，JSON 支持数组或 accounts 数组，TXT 每行「站点|Cookie|备注」；自动过滤缺少 BDUSS、站点无效、期望 IP 无代理、重复站点+Cookie 的行，缺代理会提示但不阻断导入。
+- CK 提交前增加登录态预检：每个 CK 只先用 `linksubmit/index` 检查一次，失效时直接把该账号所有 URL 记为跳过，不再按 4 秒间隔逐条撞接口。
+- CK 提交遇到登录失效、验证码或安全验证时停止该账号剩余 URL，剩余项统一记为跳过；账号状态新增「需安全验证」，避免误显示成普通异常。
+- 「检测 IP / 配置」改为「检测账号 / 出口」，明确会同时检查 CK 登录态和代理出口。
+- 新增「CK 自动切换」：勾选后同一站点可同时勾选多个百度 CK；某个 CK 配额用完、CK 失效或触发验证码时，按账号表顺序把剩余 URL 交给下一个 CK，切换时自动切到该 CK 绑定的代理，仍保持一 CK 一出口。
+- 新增 15 项单测（CK 登录态预检、失效/验证码停止、配额接力、出口/全失败状态保留、批量 CSV/JSON/TXT 解析与校验）；全量 325 项单测通过。
+
 ## v6.43.0
 
 - 新增「URL 提交」页：百度已验证站点 token、百度未验证站点 CK、必应 Webmaster API、IndexNow 四个通道；支持批量粘贴 / 导入 txt、csv，按通道自动分批（百度 token 2000、必应 500、IndexNow 10000），提交结果逐条落库并导出 CSV。

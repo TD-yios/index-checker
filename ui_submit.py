@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.submit import ENGINE_LABELS, ENGINE_ORDER, SubmitStore, build_submitter, engine_label
+from core.submit.account_import import parse_accounts_text
 from core.submit.cookies import cookie_stats, parse_cookie_text
 from core.submit.http import (
     EgressMismatch, ProxyError, build_session, egress_key, proxy_label, verify_egress,
@@ -37,6 +38,7 @@ STATUS_TEXT = {
     "ip_mismatch": "IP 不一致",
     "proxy_error": "代理异常",
     "ck_expired": "CK 失效",
+    "verification": "需安全验证",
     "quota": "配额用完",
     "error": "异常",
 }
@@ -137,7 +139,7 @@ class AccountDialog(QDialog):
             form.addWidget(lab, row, 0)
             form.addWidget(widget, row, 1)
 
-        hint = QLabel("同一站点的多个 CK 会被拒绝同时提交；这里只做账号隔离，不做请求级 IP 轮换。")
+        hint = QLabel("同一站点默认只保留一个 CK；开启提交页的「CK 自动切换」后，可同时勾选多个 CK，但每个 CK 必须独立出口。")
         hint.setObjectName("Caption")
         hint.setWordWrap(True)
         form.addWidget(hint, 10, 0, 1, 2)
@@ -298,7 +300,12 @@ class CheckThread(QThread):
                                      "ok": False, "message": f"代理异常：{exc}"})
                 except Exception as exc:
                     message = f"{type(exc).__name__}: {exc}"
-                    status = "ck_expired" if ("CK" in message or "登录" in message) else "error"
+                    if "CK" in message or "登录" in message:
+                        status = "ck_expired"
+                    elif "验证码" in message or "安全验证" in message:
+                        status = "verification"
+                    else:
+                        status = "error"
                     store.set_status(account_id, status)
                     self.event.emit({"type": "check_done", "account_id": account_id,
                                      "ok": False, "message": message})
@@ -318,16 +325,18 @@ class CheckThread(QThread):
 class SubmitWorker(QThread):
     event = Signal(dict)
 
-    def __init__(self, db_path: Path, account_ids: list[int], urls: list[str], parent=None):
+    def __init__(self, db_path: Path, account_ids: list[int], urls: list[str],
+                 auto_switch: bool = False, parent=None):
         super().__init__(parent)
         self.db_path = Path(db_path)
         self.account_ids = account_ids
         self.urls = urls
+        self.auto_switch = auto_switch
         self._stop = threading.Event()
 
     def run(self) -> None:
         submit_accounts(self.db_path, self.account_ids, self.urls,
-                        self.event.emit, self._stop)
+                        self.event.emit, self._stop, auto_switch_ck=self.auto_switch)
 
     def stop(self) -> None:
         self._stop.set()
@@ -385,16 +394,19 @@ class SubmitPage(QWidget):
         title = QLabel("提交账号")
         title.setObjectName("SectionTitle")
         account_top.addWidget(title)
-        hint = QLabel("勾选要使用的账号；同一站点同一渠道只能勾选一个，多 CK 必须各自绑定独立出口。")
+        hint = QLabel("同一站点同一渠道默认只能勾选一个；开启下方自动切换后，同站点可勾选多个 CK，但每个 CK 必须独立出口。")
         hint.setObjectName("Caption")
         account_top.addWidget(hint)
         account_top.addStretch(1)
+        self.batch_btn = ghost_button("批量导入 CK")
+        self.batch_btn.clicked.connect(self.batch_import_accounts)
         self.edit_btn = ghost_button("编辑")
         self.edit_btn.clicked.connect(self.edit_account)
         self.del_btn = danger_button("删除")
         self.del_btn.clicked.connect(self.delete_account)
-        self.check_btn = ghost_button("检测 IP / 配置")
+        self.check_btn = ghost_button("检测账号 / 出口")
         self.check_btn.clicked.connect(self.check_accounts)
+        account_top.addWidget(self.batch_btn)
         account_top.addWidget(self.edit_btn)
         account_top.addWidget(self.del_btn)
         account_top.addWidget(self.check_btn)
@@ -420,6 +432,13 @@ class SubmitPage(QWidget):
         header.setSectionResizeMode(3, QHeaderView.Stretch)
         self.account_table.cellDoubleClicked.connect(lambda *_: self.edit_account())
         account_lay.addWidget(self.account_table)
+        self.auto_switch_check = QCheckBox("CK 自动切换：配额用完或失效时，按顺序换同站点的下一个 CK")
+        self.auto_switch_check.setToolTip(
+            "只对百度 CK 生效。同站点勾选多个 CK 时，前一个 CK 配额用完、CK 失效或触发验证码，"
+            "自动把剩余 URL 交给下一个 CK；每个 CK 仍使用自己的代理出口。"
+            "注意：这会消耗下一个百度账号的当日额度，请确认账号均归你所有并遵守平台规则。"
+        )
+        account_lay.addWidget(self.auto_switch_check)
         lay.addWidget(account_panel)
 
         url_panel = QWidget()
@@ -595,6 +614,84 @@ class SubmitPage(QWidget):
         if AccountDialog(self.store, parent=self).exec() == QDialog.Accepted:
             self.refresh()
 
+    def batch_import_accounts(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "批量导入百度 CK", "",
+            "CK 账号表 (*.csv *.json *.txt);;所有文件 (*.*)",
+        )
+        if not path:
+            return
+        try:
+            text = Path(path).read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError:
+            try:
+                text = Path(path).read_text(encoding="gbk")
+            except Exception as exc:
+                QMessageBox.warning(self, "读取失败", str(exc))
+                return
+        except Exception as exc:
+            QMessageBox.warning(self, "读取失败", str(exc))
+            return
+
+        drafts, errors = parse_accounts_text(text, Path(path).name)
+        if not drafts:
+            detail = "\n".join(errors[:5]) or "没有识别到账号"
+            QMessageBox.warning(self, "没有可导入的账号", detail)
+            return
+
+        existing = self.store.accounts(reveal=True)
+        existing_keys: set[tuple[str, str]] = set()
+        for account in existing:
+            if account.get("engine") != "baidu_ck":
+                continue
+            cookie = parse_cookie_text(str(account.get("credential") or ""))
+            if cookie:
+                existing_keys.add((site_host(str(account.get("site") or "")), cookie))
+
+        kept: list[dict[str, Any]] = []
+        duplicate = 0
+        for draft in drafts:
+            key = (site_host(str(draft.get("site") or "")), str(draft.get("credential") or ""))
+            if key in existing_keys:
+                duplicate += 1
+                continue
+            existing_keys.add(key)
+            kept.append(draft)
+        if not kept:
+            QMessageBox.information(self, "没有新增账号", "这些 CK 都已经在账号表里。")
+            return
+
+        no_proxy = sum(1 for draft in kept if not draft.get("proxy_url"))
+        lines = [
+            f"文件识别 {len(drafts)} 个，格式错误跳过 {len(errors)} 个。",
+            f"准备导入 {len(kept)} 个百度 CK 账号。",
+        ]
+        if duplicate:
+            lines.append(f"重复账号跳过 {duplicate} 个。")
+        if no_proxy:
+            lines.append(
+                f"其中 {no_proxy} 个没有填写代理地址；多 CK 提交前必须各自绑定独立出口。"
+            )
+        if errors:
+            lines.append("错误示例：" + errors[0])
+        lines.append("\n导入后会加密存储。继续？")
+        if QMessageBox.question(self, "批量导入 CK", "\n".join(lines)) != QMessageBox.Yes:
+            return
+
+        imported = 0
+        failures: list[str] = []
+        for draft in kept:
+            try:
+                self.store.save_account(draft)
+                imported += 1
+            except Exception as exc:
+                failures.append(f"{draft.get('label') or draft.get('site')}：{exc}")
+        self.refresh()
+        message = f"已导入 {imported} 个百度 CK 账号。"
+        if failures:
+            message += "\n失败 " + str(len(failures)) + " 个：\n" + "\n".join(failures[:5])
+        QMessageBox.information(self, "批量导入完成", message)
+
     def edit_account(self) -> None:
         account_id = self._selected_id()
         if not account_id:
@@ -680,8 +777,12 @@ class SubmitPage(QWidget):
             return
         accounts = [self.store.account(i, reveal=False) for i in ids]
         accounts = [a for a in accounts if a]
+        auto_switch = self.auto_switch_check.isChecked()
+        site_accounts = accounts if not auto_switch else [
+            a for a in accounts if a.get("engine") != "baidu_ck"
+        ]
         sites = [(str(a.get("engine") or ""), site_host(str(a.get("site") or "")))
-                 for a in accounts]
+                 for a in site_accounts]
         if len(set(sites)) != len(sites):
             QMessageBox.warning(
                 self, "站点重复",
@@ -711,6 +812,8 @@ class SubmitPage(QWidget):
             self._log(f"预检跳过 {len(skipped)} 条：" + "；".join(f"{u}（{r}）" for u, r in skipped[:5]))
         self.result_table.setRowCount(0)
         self.log.clear()
+        if auto_switch:
+            self._log("已开启 CK 自动切换：配额用完或失效时按顺序换同站点的下一个 CK。")
         self._rows.clear()
         self.stat_success.setText("0")
         self.stat_failed.setText("0")
@@ -718,7 +821,7 @@ class SubmitPage(QWidget):
         self.status_label.setText("提交中…")
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
-        self.worker = SubmitWorker(Path(self.store.path), ids, urls)
+        self.worker = SubmitWorker(Path(self.store.path), ids, urls, auto_switch=auto_switch)
         self.worker.event.connect(self._on_event)
         self.worker.finished.connect(self._finished)
         self.worker.start()

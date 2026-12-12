@@ -50,6 +50,8 @@ class UiSmokeTests(unittest.TestCase):
         self.assertEqual(window.query_page.results.columnCount(), 11)
         self.assertIn("submit", window.nav_buttons)
         self.assertEqual(window.submit_page.account_table.columnCount(), 7)
+        self.assertEqual(window.submit_page.batch_btn.text(), "批量导入 CK")
+        self.assertIn("CK 自动切换", window.submit_page.auto_switch_check.text())
         account_dlg = AccountDialog(window.submit_page.store, parent=window)
         self.assertEqual(account_dlg.engine_combo.count(), 4)
         self.assertFalse(account_dlg.key_location_edit.isVisible())

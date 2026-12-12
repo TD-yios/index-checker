@@ -29,13 +29,16 @@ Windows 桌面端的多品牌关键词收录查询工具。关键词库按品牌
 - 输出文件：汇总 CSV + 命中明细 CSV + 分页明细 CSV + 三张表的 Excel + 截图目录
 - 报告中心记录每次查询的输出目录，历次报告即使更换过输出目录也能打开
 
-## URL 提交（v6.43.0）
+## URL 提交（v6.43.1）
 
 侧栏「URL 提交」是独立的主动推送模块，读写自己的 `submit_*` 表，不碰关键词库和查询流程。查询结果表可右键「加入 URL 提交」，把目标 URL 直接带到提交页。
 
 - 四个通道：百度普通收录（已验证站点 token）、百度未验证站点（账号 CK 协议）、必应 Webmaster URL Submission、IndexNow。
 - 账号隔离：一个 CK / API key 一条账号记录，可绑定固定 HTTP / HTTPS / SOCKS5 代理和期望出口 IP；同一站点可在不同渠道各选一个账号；多个 CK 必须使用不同出口，共用代理或共用直连会被拒绝执行。
+- CK 自动切换：勾选账号表下方「CK 自动切换」后，同一站点可以同时选多个 CK；前一个 CK 配额用完、CK 失效或触发验证码时，按账号顺序把剩余 URL 交给下一个 CK，并自动切到该 CK 的代理出口。
 - CK 导入：新增/编辑百度 CK 账号时，可点「导入 CK」从文件或剪贴板导入；支持浏览器 Cookie 头、cURL、Cookie 编辑器 JSON、Netscape cookies.txt，自动过滤非百度域并要求包含 BDUSS。
+- 批量导入 CK：账号表右上角「批量导入 CK」支持 CSV、JSON、TXT；CSV 表头为 site,cookie,label,proxy_url,proxy_username,proxy_password,expected_ip，JSON 为对象数组或 `{"accounts": [...]}`，TXT 每行 `站点|Cookie|备注`。缺少 BDUSS、站点无效、重复站点+Cookie 的行会被跳过；未填代理可以导入，但多 CK 提交前必须各自绑定独立出口。
+- CK 提交前会先检查一次登录态；登录失效、验证码或安全验证会停止该账号剩余 URL，并统一记为跳过，不再逐条等待重试。
 - 不静默降级：出口 IP 不一致、代理失效、CK 登录态失效、触发验证码都会单独落状态和日志；不会自动换 IP 重试，也不会借用其他账号的 CK。
 - 配额：百度 token 按接口返回的 `remain` 记账，用完即停止后续批次并逐条记「配额用完，未提交」；必应和 IndexNow 按各自批量上限切分。
 - 结果：每次提交落 `submit_runs` / `submit_items`，界面显示今日成功 / 剩余配额、逐条状态与 HTTP 返回，可导出 CSV；凭证用 Windows DPAPI 加密存储，列表只显示掩码。
