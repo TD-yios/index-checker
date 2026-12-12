@@ -459,6 +459,8 @@ class MainWindow(QMainWindow):
             organic_only=bool(values.get("organic_only", False)),
             lock_target_url=bool(values.get("lock_target_url", False)),
             screenshot_all_pages=bool(values.get("screenshot_all", False)),
+            screenshot_suggest=bool(values.get("screenshot_suggest", False)),
+            screenshot_related=bool(values.get("screenshot_related", False)),
             headless=bool(values.get("headless", True)),
             delay_min=delay_avg * 0.7,
             delay_max=delay_avg * 1.5,

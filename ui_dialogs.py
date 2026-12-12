@@ -663,6 +663,17 @@ class QueryConfigDialog(QDialog):
         self.lock_target.setToolTip("按目标 URL 的完整路径比对，只认这一页；不勾选则整个域名都算命中")
         form.addWidget(self.lock_target, 5, 2, 1, 2)
 
+        self.shot_suggest = QCheckBox("截图：搜索框下拉词")
+        self.shot_suggest.setChecked(bool(defaults.get("screenshot_suggest", False)))
+        self.shot_suggest.setToolTip("在结果页搜索框重新输入关键词，截取联想下拉面板；每个词多花约 2–4 秒。"
+                                     "无头模式下必应等引擎通常不返回下拉词")
+        form.addWidget(self.shot_suggest, 6, 0, 1, 2)
+
+        self.shot_related = QCheckBox("截图：相关搜索区块")
+        self.shot_related.setChecked(bool(defaults.get("screenshot_related", False)))
+        self.shot_related.setToolTip("截取结果页的「相关搜索 / 大家还在搜」区块，按关键词第 1 页保存一张")
+        form.addWidget(self.shot_related, 6, 2, 1, 2)
+
         self.humanize = QCheckBox("模拟人工搜索")
         self.humanize.setChecked(bool(defaults.get("humanize", True)))
         self.humanize.setToolTip("先访问预热页/引擎首页，再输入关键词回车；更接近真人，每个词多花 2–5 秒")
@@ -745,7 +756,7 @@ class QueryConfigDialog(QDialog):
         footer.addWidget(cancel)
         footer.addWidget(start)
         lay.addLayout(footer)
-        self.resize(920, 560)
+        self.resize(920, 620)
 
     def _section(self, title: str, subtitle: str = "") -> tuple[QWidget, QVBoxLayout]:
         card = QWidget()
@@ -820,6 +831,8 @@ class QueryConfigDialog(QDialog):
             "organic_only": self.organic_only.isChecked(),
             "lock_target_url": self.lock_target.isChecked(),
             "screenshot_all": self.screenshot_all.isChecked(),
+            "screenshot_suggest": self.shot_suggest.isChecked(),
+            "screenshot_related": self.shot_related.isChecked(),
             "outdir": self.outdir_edit.text().strip() or str(default_outdir()),
             "delay": self.delay_spin.value(),
             "captcha_retry": self.captcha_spin.value(),

@@ -14,7 +14,7 @@ SUMMARY_COLS = ["时间", "品牌", "关键词", "目标URL", "搜索引擎", "�
                 "聚合卡片数", "卡片首现页", "竞价广告数", "广告首现页", "自然排名数",
                 "自然首现页", "自然首现页内位", "自然首现全局位", "命中URL", "命中总数", "检查页数", "状态"]
 DETAIL_COLS = ["时间", "品牌", "关键词", "目标URL", "搜索引擎", "页码", "状态", "命中数", "命中类型", "命中排位",
-               "命中URL", "命中标题", "截图", "搜索URL", "备注"]
+               "命中URL", "命中标题", "截图", "下拉词", "下拉词截图", "相关搜索截图", "搜索URL", "备注"]
 HIT_COLS = ["时间", "品牌", "关键词", "目标URL", "搜索引擎", "页码", "页内位次", "全局排名", "类型", "标题", "URL", "截图"]
 
 KIND_FILL = {
@@ -53,15 +53,16 @@ def _shot_image(path: Path) -> tuple[Any, BytesIO]:
     return img, buf
 
 
-def embed_screenshots(ws, rows, header_row: int, col_idx: int, keep: list[Any]) -> None:
+def embed_screenshots(ws, rows, header_row: int, col_idx: int, keep: list[Any],
+                      key: str = "截图", col_width: int = SHOT_COL_WIDTH) -> None:
     """把原始截图嵌入单元格；单元格里只缩放显示，不重采样、不裁切。"""
     from openpyxl.utils import get_column_letter
 
     letter = get_column_letter(col_idx)
-    ws.column_dimensions[letter].width = SHOT_COL_WIDTH
+    ws.column_dimensions[letter].width = col_width
     for row_idx, data in enumerate(rows, start=header_row + 1):
         cell = ws.cell(row=row_idx, column=col_idx)
-        raw = str(data.get("截图") or "").strip()
+        raw = str(data.get(key) or "").strip()
         path = Path(raw) if raw else None
         if not path or not path.is_file():
             cell.value = "—" if raw else ""
@@ -70,8 +71,9 @@ def embed_screenshots(ws, rows, header_row: int, col_idx: int, keep: list[Any]) 
             img, buf = _shot_image(path)
             img.anchor = f"{letter}{row_idx}"
             ws.add_image(img)
+            current = ws.row_dimensions[row_idx].height or 0
             ws.row_dimensions[row_idx].height = max(
-                SHOT_MIN_ROW_HEIGHT, min(409, round(img.height * 0.75))
+                current, SHOT_MIN_ROW_HEIGHT, min(409, round(img.height * 0.75))
             )
             cell.value = None
             keep.append(buf)  # 保存工作簿前不能让字节流被回收
@@ -168,11 +170,16 @@ def _write_xlsx(path: Path, summary_rows, detail_rows, hit_rows, meta: dict[str,
     # ---------- 分页明细 ----------
     ws3 = wb.create_sheet("分页明细")
     h3 = write_table(ws3, DETAIL_COLS, detail_rows,
-                     [19, 18, 24, 40, 10, 7, 12, 8, 16, 18, 46, 46, 18, 60, 30])
+                     [19, 18, 24, 40, 10, 7, 12, 8, 16, 18, 46, 46, 18,
+                      22, 18, 18, 60, 30])
     for r_idx, data in enumerate(detail_rows, start=h3 + 1):
         if int(data.get("命中数") or 0) > 0:
             ws3.cell(row=r_idx, column=8).fill = PatternFill("solid", fgColor="DCFCE7")
     embed_screenshots(ws3, detail_rows, h3, DETAIL_COLS.index("截图") + 1, shot_buffers)
+    embed_screenshots(ws3, detail_rows, h3, DETAIL_COLS.index("下拉词截图") + 1,
+                      shot_buffers, key="下拉词截图", col_width=18)
+    embed_screenshots(ws3, detail_rows, h3, DETAIL_COLS.index("相关搜索截图") + 1,
+                      shot_buffers, key="相关搜索截图", col_width=18)
 
     wb.save(path)
     return True

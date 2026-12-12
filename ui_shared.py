@@ -20,7 +20,7 @@ from core.config import ENGINE_LABEL
 from ui_theme import DOT_SIZE, FONT_MICRO, PRIMARY_DARK, STAT_STRIP_HEIGHT, plain
 
 APP_NAME = "收录查询工具"
-APP_VERSION = "6.41.1"
+APP_VERSION = "6.42.0"
 APP_AUTHOR = "aromer"
 APP_GITHUB_HANDLE = "@TD-yios"
 APP_GITHUB_URL = "https://github.com/TD-yios/index-checker"
@@ -148,6 +148,8 @@ def default_query_settings() -> dict[str, Any]:
         "organic_only": False,
         "lock_target_url": False,
         "screenshot_all": False,
+        "screenshot_suggest": False,
+        "screenshot_related": False,
         "outdir": str(default_outdir()),
         "delay": 2.0,
         "captcha_retry": 3,
@@ -164,7 +166,8 @@ def load_query_settings(settings: QSettings) -> dict[str, Any]:
             loaded = json.loads(raw)
             if isinstance(loaded, dict):
                 for key in ("pages", "headless", "stop_on_hit", "screenshot_all", "outdir", "delay",
-                            "captcha_retry", "humanize", "warmup", "organic_only", "lock_target_url"):
+                            "captcha_retry", "humanize", "warmup", "organic_only", "lock_target_url",
+                            "screenshot_suggest", "screenshot_related"):
                     if key in loaded:
                         data[key] = loaded[key]
                 for key in ("engines", "proxies", "last_good_proxies"):
