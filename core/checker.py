@@ -11,7 +11,8 @@ from typing import Any, Callable, Optional
 
 from .browser import select_browser
 from .config import ENGINE_LABEL, JobConfig, normalize_domain, normalize_url_key
-from .engines import KIND_LABEL, UA, ResultItem, calc_global_rank, decode_wrapped_url, get_engine, judge_hit
+from .engines import (KIND_LABEL, RELATED_JS, RELATED_LABELS, SUGGEST_JS, UA, ResultItem,
+                      calc_global_rank, decode_wrapped_url, get_engine, judge_hit)
 from .report import write_reports
 
 Emit = Callable[[dict[str, Any]], None]
@@ -155,6 +156,10 @@ class BrowserSession:
             pass
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
         self.page.set_default_timeout(self.cfg.wait_timeout * 1000)
+        if self.cfg.screenshot_suggest and self.cfg.headless and self.name in ("bing", "google"):
+            self.emit({"type": "log", "level": "warn",
+                       "message": f"{ENGINE_LABEL[self.name]} 在无头模式下通常不返回下拉词；"
+                                  "要截下拉词请关闭「后台运行（无头）」"})
 
     # ---------- helpers ----------
     def dismiss_overlays(self) -> None:
@@ -399,6 +404,124 @@ class BrowserSession:
         except Exception:
             pass
 
+    def _shot_region(self, path: Path, x: float, y: float, w: float, h: float,
+                     pad: int = 8, max_h: int = 900) -> bool:
+        """按页面坐标截一块区域（可截视口外的内容）。"""
+        if w <= 0 or h <= 0:
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            vh = int((self.page.viewport_size or {}).get("height") or 900)
+            vw = int((self.page.viewport_size or {}).get("width") or 1440)
+            # clip 以当前视口为坐标；区块在首屏外时先滚过去
+            scroll_y = float(self.page.evaluate("window.scrollY") or 0)
+            if y < scroll_y or y + min(float(h), float(max_h)) > scroll_y + vh:
+                self.page.evaluate("(yy) => window.scrollTo(0, Math.max(0, yy - 80))", float(y))
+                self.page.wait_for_timeout(350)
+                scroll_y = float(self.page.evaluate("window.scrollY") or 0)
+            left = max(0.0, float(x) - pad)
+            top = max(0.0, float(y) - scroll_y - pad)
+            clip_w = min(max(1.0, float(w) + pad * 2), max(1.0, vw - left))
+            clip_h = min(max(1.0, float(h) + pad * 2), float(max_h), max(1.0, vh - top))
+            self.page.screenshot(path=str(path), clip={
+                "x": round(left), "y": round(top),
+                "width": round(clip_w), "height": round(clip_h),
+            })
+            return True
+        except Exception:
+            return False
+
+    def capture_suggestions(self, keyword: str, path: Path) -> list[str]:
+        """在结果页搜索框里重新输入关键词，截取联想下拉面板并返回词条。"""
+        el = self._pick_search_input()
+        if not el:
+            return []
+        try:
+            el.click(timeout=4000)
+            self._dwell(0.15, 0.35)
+            try:
+                el.fill("")
+            except Exception:
+                pass
+            el.type(keyword, delay=random.uniform(55, 110))
+            try:
+                if (el.input_value() or "").strip() != keyword.strip():
+                    el.fill(keyword)
+            except Exception:
+                pass
+        except Exception:
+            return []
+
+        payload: dict[str, Any] | None = None
+        deadline = time.time() + 3.2
+        while time.time() < deadline:
+            try:
+                payload = self.page.evaluate(SUGGEST_JS, {
+                    "sels": list(self.engine.suggest_selectors),
+                    "itemSels": list(self.engine.suggest_items),
+                })
+            except Exception:
+                payload = None
+            if payload and payload.get("words"):
+                break
+            self.page.wait_for_timeout(300)
+
+        words = [str(w) for w in ((payload or {}).get("words") or []) if str(w).strip()]
+        if words and payload:
+            rect = payload.get("rect") or {}
+            try:
+                box = el.bounding_box() or {}
+                sx, sy = self.page.evaluate("[window.scrollX || 0, window.scrollY || 0]")
+                left = min(float(box.get("x", 0)) + sx, float(rect.get("x", 0)))
+                top = min(float(box.get("y", 0)) + sy, float(rect.get("y", 0)))
+                right = max(float(box.get("x", 0)) + sx + float(box.get("width", 0)),
+                            float(rect.get("x", 0)) + float(rect.get("w", 0)))
+                bottom = max(float(box.get("y", 0)) + sy + float(box.get("height", 0)),
+                             float(rect.get("y", 0)) + float(rect.get("h", 0)))
+                self._shot_region(path, left, top, right - left, bottom - top, pad=10)
+            except Exception:
+                pass
+        try:
+            self.page.keyboard.press("Escape")
+        except Exception:
+            pass
+        return words
+
+    def capture_related(self, path: Path) -> str:
+        """截取「相关搜索 / 大家还在搜」区块，返回截图路径；截完恢复原滚动位置。"""
+        try:
+            origin_y = float(self.page.evaluate("window.scrollY") or 0)
+        except Exception:
+            origin_y = 0.0
+        try:
+            try:
+                info = self.page.evaluate(RELATED_JS, list(RELATED_LABELS))
+            except Exception:
+                info = None
+            if not info:
+                # 部分引擎的相关搜索要滚到底部才渲染
+                try:
+                    self.page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                    self.page.wait_for_timeout(900)
+                    info = self.page.evaluate(RELATED_JS, list(RELATED_LABELS))
+                except Exception:
+                    info = None
+            if not info:
+                return ""
+            if self._shot_region(path, float(info.get("x", 0)), float(info.get("y", 0)),
+                                 float(info.get("w", 0)), float(info.get("h", 0)),
+                                 pad=12, max_h=800):
+                return str(path)
+            return ""
+        except Exception:
+            return ""
+        finally:
+            try:
+                self.page.evaluate("(y) => window.scrollTo(0, y)", origin_y)
+                self.page.wait_for_timeout(150)
+            except Exception:
+                pass
+
     def capture(self, path: Path, hits: Optional[list[dict[str, Any]]] = None) -> Optional[str]:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -596,6 +719,7 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                 pages_checked = 0
                 task_status = "正常"
                 organic_before = 0
+                fname_base = safe_name(f"{brand}_{kw}" if brand and brand != kw else kw)
 
                 for page_no in range(1, cfg.max_pages + 1):
                     if stop_flag and stop_flag():
@@ -609,6 +733,9 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                     organic_on_page = 0
                     attempt = 0
                     shot = None
+                    suggest_words: list[str] = []
+                    suggest_shot = ""
+                    related_shot = ""
                     try:
                         navigated = sess.navigate_search(kw, page_no, cfg.results_per_page, target_url)
                         url = sess.page.url
@@ -665,6 +792,21 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                                 else:
                                     status = "captcha"
                                     message = reason if not attempt else f"{reason}（已重启浏览器重试 {attempt} 次）"
+                            if status == "ok" and page_no == 1 and cfg.screenshot_suggest:
+                                suggest_path = (outdir / engine_name /
+                                                f"{fname_base}_{engine_name}_p1_suggest.png")
+                                emit({"type": "log", "level": "info",
+                                      "message": f"[{label}] {kw} · 截取搜索框下拉词…"})
+                                suggest_words = sess.capture_suggestions(kw, suggest_path)
+                                if suggest_words and suggest_path.is_file():
+                                    suggest_shot = str(suggest_path)
+                                    emit({"type": "log", "level": "ok",
+                                          "message": f"[{label}] {kw} · 下拉词 {len(suggest_words)} 条"})
+                                else:
+                                    suggest_words = []
+                                    emit({"type": "log", "level": "warn",
+                                          "message": f"[{label}] {kw} · 未获取到下拉词"
+                                                     "（该引擎未返回联想面板，或当前为无头模式）"})
                             if status == "ok":
                                 # 头条页首热榜/聚合卡片可能比自然结果先渲染，
                                 # 第一次只看到非自然卡片时再等一次，避免慢网误报无结果。
@@ -677,6 +819,16 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                                         sess.page.wait_for_timeout(1500)
                                         continue
                                     break
+                                if page_no == 1 and cfg.screenshot_related:
+                                    related_path = (outdir / engine_name /
+                                                    f"{fname_base}_{engine_name}_p1_related.png")
+                                    related_shot = sess.capture_related(related_path)
+                                    if related_shot:
+                                        emit({"type": "log", "level": "ok",
+                                              "message": f"[{label}] {kw} · 已截取相关搜索区块"})
+                                    else:
+                                        emit({"type": "log", "level": "info",
+                                              "message": f"[{label}] {kw} · 未找到相关搜索区块"})
                                 organic_on_page = sum(1 for i in items if i.kind == "organic")
                                 if not items:
                                     status = "no_results"
@@ -716,7 +868,6 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                                     "hit_id": item.hit_id,
                                 })
 
-                    fname_base = safe_name(f"{brand}_{kw}" if brand and brand != kw else kw)
                     need_shot = bool(hits_this_page) and cfg.screenshot_on_hit or cfg.screenshot_all_pages or status in ("captcha", "error", "network_error")
                     if need_shot:
                         fname = f"{fname_base}_{engine_name}_p{page_no}"
@@ -782,6 +933,9 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                         "命中URL": "\n".join(h["url"] for h in hits_this_page),
                         "命中标题": "\n".join(h["title"] for h in hits_this_page),
                         "截图": shot or "",
+                        "下拉词": " / ".join(suggest_words),
+                        "下拉词截图": suggest_shot,
+                        "相关搜索截图": related_shot,
                         "搜索URL": url,
                         "备注": message,
                     })
@@ -790,7 +944,9 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                           "target_domain": target, "library_id": library_id,
                           "engine": engine_name, "engine_label": label,
                           "page": page_no, "status": status, "message": message,
-                          "hits": hits_this_page, "screenshot": shot, "search_url": url})
+                          "hits": hits_this_page, "screenshot": shot, "search_url": url,
+                          "suggestions": suggest_words, "suggest_screenshot": suggest_shot,
+                          "related_screenshot": related_shot})
 
                     if status in ("captcha", "network_error", "error"):
                         task_status = {"captcha": "安全验证", "network_error": "网络超时"}.get(status, "页面异常")

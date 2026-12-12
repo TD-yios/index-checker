@@ -139,10 +139,11 @@ class QueryPage(QWidget):
         lay.addWidget(view_row)
 
         self.stack = QStackedWidget()
-        self.results = QTableWidget(0, 9)
+        self.results = QTableWidget(0, 11)
         self.results.setObjectName("ResultTable")
         self.results.setHorizontalHeaderLabels([
-            "品牌", "关键词", "目标 URL", "引擎", "页", "状态", "命中", "命中类型 / 排位", "截图",
+            "品牌", "关键词", "目标 URL", "引擎", "页", "状态", "命中", "命中类型 / 排位",
+            "截图", "下拉词", "相关搜索",
         ])
         self.results.verticalHeader().setVisible(False)
         self.results.setShowGrid(False)
@@ -151,7 +152,7 @@ class QueryPage(QWidget):
         self.results.setWordWrap(False)
         self.results.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.results.cellDoubleClicked.connect(self._open_cell)
-        self._setup_table(self.results, [90, 150, 210, 82, 42, 90, 52, 300, 70])
+        self._setup_table(self.results, [90, 150, 180, 82, 42, 90, 52, 250, 64, 64, 70])
         self.results.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.stack.addWidget(self.results)
 
@@ -355,6 +356,9 @@ class QueryPage(QWidget):
                     for h in hits
                 ) or ("—" if all_hits else "0 命中"),
                 "查看" if ev.get("screenshot") else "—",
+                "查看" if ev.get("suggest_screenshot") else (
+                    f"{len(ev.get('suggestions') or [])} 词" if ev.get("suggestions") else "—"),
+                "查看" if ev.get("related_screenshot") else "—",
             ]
             for col, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
@@ -366,6 +370,17 @@ class QueryPage(QWidget):
                 if col == 8 and ev.get("screenshot"):
                     item.setData(Qt.UserRole, ev.get("screenshot"))
                     item.setToolTip(Path(ev.get("screenshot") or "").name)
+                    item.setForeground(QColor(LINK))
+                if col == 9:
+                    if ev.get("suggest_screenshot"):
+                        item.setData(Qt.UserRole, ev.get("suggest_screenshot"))
+                        item.setToolTip("点击查看下拉词截图\n" + "\n".join(ev.get("suggestions") or []))
+                        item.setForeground(QColor(LINK))
+                    elif ev.get("suggestions"):
+                        item.setToolTip("\n".join(ev.get("suggestions") or []))
+                if col == 10 and ev.get("related_screenshot"):
+                    item.setData(Qt.UserRole, ev.get("related_screenshot"))
+                    item.setToolTip(Path(ev.get("related_screenshot") or "").name)
                     item.setForeground(QColor(LINK))
                 self.results.setItem(row, col, item)
             if hits:
@@ -409,8 +424,8 @@ class QueryPage(QWidget):
         )
 
     def _open_cell(self, row: int, col: int) -> None:
-        if col == 8:
-            item = self.results.item(row, 8)
+        if col in (8, 9, 10):
+            item = self.results.item(row, col)
             if item and item.data(Qt.UserRole):
                 open_path(item.data(Qt.UserRole))
         elif col == 2:

@@ -357,6 +357,106 @@ TOUTIAO_JS = r"""
 """
 
 
+RELATED_LABELS = ("相关搜索", "大家还在搜", "相關搜尋", "Related searches",
+                  "用户还搜索了", "用戶還搜尋了", "用户还在搜", "用戶還在搜")
+
+SUGGEST_JS = r"""
+(args) => {
+  const sels = args.sels || [];
+  const itemSels = args.itemSels || [];
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const vis = (el) => {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return r.width > 20 && r.height > 10 && cs.display !== 'none'
+      && cs.visibility !== 'hidden' && cs.opacity !== '0';
+  };
+  let panel = null;
+  for (const sel of sels) {
+    let nodes = [];
+    try { nodes = Array.from(document.querySelectorAll(sel)); } catch (e) { continue; }
+    for (const el of nodes) {
+      if (!vis(el)) continue;
+      const text = clean(el.textContent || '');
+      if (text.length < 2) continue;
+      panel = el;
+      break;
+    }
+    if (panel) break;
+  }
+  if (!panel) return null;
+  let items = [];
+  for (const sel of itemSels) {
+    try { items = Array.from(panel.querySelectorAll(sel)); } catch (e) { items = []; }
+    if (items.length >= 2) break;
+  }
+  if (items.length < 2) items = Array.from(panel.querySelectorAll('li,[role="option"]'));
+  if (items.length < 2) items = Array.from(panel.children);
+  const words = [];
+  for (const el of items) {
+    let t = clean(el.textContent || '');
+    t = t.replace(/\s+/g, '');
+    if (!t || t.length > 60) continue;
+    if (!words.includes(t)) words.push(t);
+  }
+  if (!words.length) return null;
+  const r = panel.getBoundingClientRect();
+  return {
+    words: words.slice(0, 15),
+    rect: {x: r.left + (window.scrollX || 0), y: r.top + (window.scrollY || 0),
+           w: r.width, h: r.height},
+  };
+}
+"""
+
+RELATED_JS = r"""
+(labels) => {
+  const set = new Set(labels || []);
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const vis = (el) => {
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return r.width > 40 && r.height > 12 && cs.display !== 'none'
+      && cs.visibility !== 'hidden' && cs.opacity !== '0';
+  };
+  document.querySelectorAll('[data-ic-related]').forEach((el) => el.removeAttribute('data-ic-related'));
+  const nodes = Array.from(document.querySelectorAll('h2,h3,h4,div,span,strong,p'));
+  let pick = null, pickRect = null, pickArea = 0, pickLinks = 0;
+  for (const node of nodes) {
+    if (!vis(node)) continue;
+    const raw = clean(node.innerText || node.textContent || '');
+    if (!raw) continue;
+    const label = raw.replace(/[：:]\s*$/, '');
+    if (!set.has(label)) continue;
+    let box = node;
+    let candidate = null;
+    for (let i = 0; i < 4; i++) {
+      const parent = box.parentElement;
+      if (!parent || parent === document.body) break;
+      const r = parent.getBoundingClientRect();
+      const textLen = clean(parent.innerText || '').length;
+      if (r.width < 200 || r.height < 60 || r.height > 800
+          || r.width > window.innerWidth * 0.98 || textLen > 2000) break;
+      box = parent;
+      if (box.querySelectorAll('a').length >= 3 && r.height >= 80) { candidate = box; break; }
+    }
+    if (!candidate) continue;
+    const r = candidate.getBoundingClientRect();
+    const area = r.width * r.height;
+    if (area <= pickArea) continue;
+    pick = candidate;
+    pickRect = r;
+    pickArea = area;
+    pickLinks = candidate.querySelectorAll('a').length;
+  }
+  if (!pick || !pickRect) return null;
+  pick.setAttribute('data-ic-related', '1');
+  return {x: pickRect.left + (window.scrollX || 0), y: pickRect.top + (window.scrollY || 0),
+          w: pickRect.width, h: pickRect.height, links: pickLinks};
+}
+"""
+
+
 class BaseEngine:
     name = ""
     label = ""
@@ -364,6 +464,8 @@ class BaseEngine:
     page_size = 10
     home_url = ""                 # 引擎首页，拟人搜索从这里进
     search_inputs: tuple[str, ...] = ()   # 首页搜索框候选选择器
+    suggest_selectors: tuple[str, ...] = ()   # 搜索联想下拉面板
+    suggest_items: tuple[str, ...] = ()       # 下拉词条目
     human_typing = True           # 首页搜索框能否直接输入（头条首页会跳到资讯站，改为直接开结果页）
     search_url_tokens: tuple[str, ...] = ()   # 结果页 URL 特征，用来确认“确实进了结果页”
 
@@ -421,6 +523,8 @@ class BaiduEngine(BaseEngine):
     wait_selector = "#content_left"
     home_url = "https://www.baidu.com/"
     search_inputs = ("#chat-textarea", "#kw")   # 新版首页是 AI 搜索框，回车仍会进经典结果页
+    suggest_selectors = (".ai-bdsug", ".bdsug")
+    suggest_items = (".bdsug-item",)
     search_url_tokens = ("/s?",)
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
@@ -446,6 +550,8 @@ class BingEngine(BaseEngine):
     wait_selector = "#b_results"
     home_url = "https://cn.bing.com/"
     search_inputs = ("#sb_form_q", "input[name=\"q\"]")
+    suggest_selectors = ("#sa_ul", "#sw_as", ".sa_as")
+    suggest_items = ("#sa_ul li", "li")
     search_url_tokens = ("/search?",)
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
@@ -471,6 +577,8 @@ class GoogleEngine(BaseEngine):
     wait_selector = "#search, #rso"
     home_url = "https://www.google.com/"
     search_inputs = ("textarea[name=\"q\"]", "input[name=\"q\"]")
+    suggest_selectors = ("ul[role=\"listbox\"]",)
+    suggest_items = ("[role=\"option\"]",)
     search_url_tokens = ("/search?",)
 
     def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
@@ -498,6 +606,8 @@ class ToutiaoEngine(BaseEngine):
     wait_selector = "div.text-xl"
     home_url = "https://so.toutiao.com/"
     search_inputs = ("input[placeholder*=\"搜索\"]", "input[type=\"search\"]", "input.search-input")
+    suggest_selectors = ("div[class*=\"sug_\"]",)
+    suggest_items = ("div[class*=\"item_\"] span", "span[class*=\"text-underline-hover\"]")
     search_url_tokens = ("/search?",)
     human_typing = False   # so.toutiao.com 会跳到 www.toutiao.com 资讯首页，搜索框不落到搜索结果
 

@@ -46,7 +46,8 @@ class UiSmokeTests(unittest.TestCase):
         self.assertLessEqual(query.sizeHint().height(), 640)
         self.assertEqual(query.outdir_edit.toolTip(), query.outdir_edit.text())
         self.assertEqual(query.engine_checks["baidu"].objectName(), "EngineCheck")
-        self.assertEqual(window.query_page.results.columnCount(), 9)
+        self.assertEqual(window.query_page.results.columnCount(), 11)
+        self.assertFalse(query.values()["screenshot_suggest"])
         library = window.pages["library"]
         self.assertEqual(library.table.columnCount(), 5)
         self.assertEqual(library.table.horizontalHeaderItem(3).text(), "命中分布")

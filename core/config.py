@@ -35,6 +35,8 @@ class JobConfig:
     lock_target_url: bool = False    # 目标 URL 锁定具体链接：只认这一页，不按整域匹配
     screenshot_on_hit: bool = True
     screenshot_all_pages: bool = False
+    screenshot_suggest: bool = False   # 额外截取搜索框下拉词面板
+    screenshot_related: bool = False   # 额外截取页面「相关搜索 / 大家还在搜」区块
     save_html: bool = False
     headless: bool = True
     wait_timeout: int = 25          # 单页加载等待上限（秒）
@@ -82,6 +84,7 @@ class JobConfig:
                 setattr(cfg, key, int(d[key]))
         for key in (
             "stop_on_hit", "screenshot_on_hit", "screenshot_all_pages",
+            "screenshot_suggest", "screenshot_related",
             "save_html", "headless", "humanize", "organic_only", "lock_target_url",
         ):
             if d.get(key) is not None:
