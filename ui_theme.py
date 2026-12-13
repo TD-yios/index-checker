@@ -517,7 +517,7 @@ _DARK = {
 }
 
 _THEME_MODULES = {"ui_theme", "ui_shared", "ui_library", "ui_pages", "ui_query", "ui_dialogs",
-                  "ui_audit", "app"}
+                  "ui_audit", "ui_history", "app"}
 _THEME = "light"
 
 

@@ -140,7 +140,7 @@ class HistoryPage(QWidget):
         self.result_table.setWordWrap(False)
         hh = self.result_table.horizontalHeader()
         hh.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        for col, width in [(0, 92), (1, 138), (2, 52), (3, 52), (4, 64), (5, 88)]:
+        for col, width in [(0, 90), (1, 132), (2, 54), (3, 66), (4, 64), (5, 86)]:
             hh.setSectionResizeMode(col, QHeaderView.Fixed)
             self.result_table.setColumnWidth(col, width)
         hh.setSectionResizeMode(6, QHeaderView.Stretch)
