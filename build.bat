@@ -105,10 +105,28 @@ set "RC=%errorlevel%"
 echo PYINSTALLER_EXITCODE=%RC%
 if not "%RC%"=="0" exit /b %RC%
 
-robocopy "%~dp0vendor\chrome-win64" "%DIST%\IndexChecker\_internal\vendor\chrome-win64" /E /NFL /NDL /NJH /NJS /NP >nul
-if not exist "%DIST%\IndexChecker\_internal\vendor\chrome-win64\chrome.exe" (
-    echo [ERROR] vendor\chrome-win64 没复制进包，渲染抓取会失效
-    exit /b 1
-)
+rem ---- 复制内置 Chrome：杀软扫描新产物时目录会被锁，失败重试 3 次 ----
+set "CHROME_SRC=%~dp0vendor\chrome-win64"
+set "CHROME_DST=%DIST%\IndexChecker\_internal\vendor\chrome-win64"
+set "TRY=0"
+:copy_chrome
+set /a TRY+=1
+robocopy "%CHROME_SRC%" "%CHROME_DST%" /E /NFL /NDL /NJH /NJS /NP >nul
+set "ROBO=%errorlevel%"
+echo ROBOCOPY_EXITCODE=%ROBO% TRY=%TRY%
+if exist "%CHROME_DST%\chrome.exe" goto chrome_ok
+if %TRY% GEQ 3 goto chrome_fail
+echo 复制 Chrome 失败，3 秒后重试...
+timeout /t 3 /nobreak >nul
+goto copy_chrome
+
+:chrome_ok
 echo CHROME_OK
 echo DONE: %DIST%\IndexChecker
+exit /b 0
+
+:chrome_fail
+echo [ERROR] vendor\chrome-win64 没复制进包，渲染抓取会失效
+echo [ERROR] 目标：%CHROME_DST%
+exit /b 1
+
