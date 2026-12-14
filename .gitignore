@@ -46,7 +46,9 @@ outputs/
 .DS_Store
 Thumbs.db
 
-# ---- 逐版本打包产物（体积大，不入库） ----
+# ---- 打包脚本与产物（统一用 build.bat，产物不入库） ----
+build_v*.bat
+*.spec
 build_v*/
 dist_v*/
 /tools/sf_src/
