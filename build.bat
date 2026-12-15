@@ -59,6 +59,9 @@ echo WORK=%WORK%
     --hidden-import core.audit.dashboard ^
     --hidden-import core.audit.gsc ^
     --hidden-import core.submit ^
+    --hidden-import core.backlinks ^
+    --hidden-import core.seolink ^
+    --hidden-import core.backlink_submit ^
     --collect-submodules core.submit ^
     --hidden-import socks ^
     --hidden-import googleapiclient.discovery ^

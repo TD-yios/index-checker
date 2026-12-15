@@ -20,3 +20,5 @@ google-api-python-client>=2.100
 google-auth-oauthlib>=1.1
 google-auth-httplib2>=0.1
 PySocks>=1.7
+# 可选：本地验证码识别（含 onnxruntime，约 100 MB，默认不装；不装时自动走打码平台）
+# ddddocr>=1.4

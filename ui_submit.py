@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
 from core.submit import ENGINE_LABELS, ENGINE_ORDER, SubmitStore, build_submitter, engine_label
 from core.submit.account_import import parse_accounts_text
 from core.submit.cookies import cookie_stats, parse_cookie_text
+from core.submit.indexnow import new_key as indexnow_new_key
+from core.submit.indexnow import write_key_file as indexnow_write_key
 from core.submit.http import (
     EgressMismatch, ProxyError, build_session, egress_key, proxy_label, verify_egress,
 )
@@ -83,6 +85,9 @@ class AccountDialog(QDialog):
         self.site_edit.setPlaceholderText("https://www.example.com")
         self.credential_edit = QLineEdit(str(self.record.get("credential") or ""))
         self.credential_edit.setEchoMode(QLineEdit.Password)
+        self.gen_key_btn = ghost_button("生成 key")
+        self.gen_key_btn.setToolTip("生成 32 位 IndexNow key，并导出 txt 用于上传到站点根目录")
+        self.gen_key_btn.clicked.connect(self.generate_indexnow_key)
         self.import_ck_btn = ghost_button("导入 CK")
         import_menu = QMenu(self.import_ck_btn)
         import_menu.addAction("从文件导入…", self.import_cookie_file)
@@ -93,6 +98,7 @@ class AccountDialog(QDialog):
         cred_row.setContentsMargins(0, 0, 0, 0)
         cred_row.setSpacing(6)
         cred_row.addWidget(self.credential_edit, 1)
+        cred_row.addWidget(self.gen_key_btn)
         cred_row.addWidget(self.import_ck_btn)
         self.key_location_edit = QLineEdit(
             str((self.record.get("extra") or {}).get("key_location") or "")
@@ -163,7 +169,11 @@ class AccountDialog(QDialog):
         key = str(self.engine_combo.currentData() or "")
         self.key_label.setVisible(key == "indexnow")
         self.key_location_edit.setVisible(key == "indexnow")
+        self.gen_key_btn.setVisible(key == "indexnow")
         self.import_ck_btn.setVisible(key == "baidu_ck")
+        self.credential_edit.setEchoMode(
+            QLineEdit.Normal if key == "indexnow" else QLineEdit.Password
+        )
         placeholders = {
             "baidu_token": "百度搜索资源平台 token",
             "baidu_ck": "百度账号完整 Cookie，需包含 BDUSS",
@@ -221,6 +231,37 @@ class AccountDialog(QDialog):
             self, "CK 已导入",
             f"已从{source}导入 {stats['count']} 个 Cookie，包含 BDUSS。\n"
             "保存后会加密存储。",
+        )
+
+    def generate_indexnow_key(self) -> None:
+        key = indexnow_new_key()
+        self.credential_edit.setText(key)
+        host = site_host(self.site_edit.text().strip())
+        if host:
+            self.key_location_edit.setText(f"https://{host}/{key}.txt")
+        base = Path.home() / "Desktop"
+        if not base.is_dir():
+            base = Path.home()
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存 IndexNow key 文件",
+            str(base / f"{key}.txt"), "文本文件 (*.txt)",
+        )
+        if not path:
+            QMessageBox.information(
+                self, "key 已生成",
+                f"key：{key}\n\n没有选择保存位置，之后可再点「生成 key」重新导出。",
+            )
+            return
+        try:
+            saved = indexnow_write_key(path, key)
+        except Exception as exc:
+            QMessageBox.warning(self, "写入失败", f"{type(exc).__name__}: {exc}")
+            return
+        target = f"https://{host}/{key}.txt" if host else f"https://<你的域名>/{key}.txt"
+        QMessageBox.information(
+            self, "key 文件已保存",
+            f"文件：{saved}\n\n把该 txt 上传到站点根目录，确认能打开：\n{target}\n\n"
+            "文件内容就是这一串 key，不要加别的内容。",
         )
 
     def values(self) -> dict[str, Any]:

@@ -98,3 +98,15 @@ class CKEgressIsolationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_indexnow_key_generate_and_write(tmp_path):
+    from core.submit.indexnow import new_key, write_key_file
+
+    key = new_key()
+    assert len(key) == 32 and key.isalnum() and key.islower()
+
+    target = write_key_file(tmp_path / "demo", key)
+    saved = Path(target)
+    assert saved.suffix == ".txt"
+    assert saved.read_text(encoding="utf-8").strip() == key

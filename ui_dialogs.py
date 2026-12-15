@@ -685,6 +685,39 @@ class QueryConfigDialog(QDialog):
         form.addWidget(self.warmup_edit, 4, 1, 1, 3)
         self.humanize.toggled.connect(self.warmup_edit.setEnabled)
         self.warmup_edit.setEnabled(self.humanize.isChecked())
+        form.addWidget(field_label("验证码识别"), 7, 0)
+        self.captcha_solver = QComboBox()
+        self.captcha_solver.addItem("不识别（回落到人工）", "none")
+        self.captcha_solver.addItem("只用打码平台", "platform")
+        self.captcha_solver.addItem("本地优先 + 平台兜底", "auto")
+        _solver = str(defaults.get("captcha_solver") or "none")
+        self.captcha_solver.setCurrentIndex(max(0, self.captcha_solver.findData(_solver)))
+        self.captcha_solver.setToolTip("遇到百度安全验证时先自动识别；识别失败才回落到人工等待")
+        form.addWidget(self.captcha_solver, 7, 1)
+        form.addWidget(field_label("打码平台"), 7, 2)
+        self.captcha_platform = QComboBox()
+        self.captcha_platform.addItem("图鉴 ttshitu", "ttshitu")
+        self.captcha_platform.addItem("云码 jfbym", "yunma")
+        _plat = str(defaults.get("captcha_platform") or "ttshitu")
+        self.captcha_platform.setCurrentIndex(max(0, self.captcha_platform.findData(_plat)))
+        self.captcha_platform.setToolTip("图鉴填账号+密码；云码把令牌填在账号里、密码留空")
+        form.addWidget(self.captcha_platform, 7, 3)
+        form.addWidget(field_label("平台账号"), 8, 0)
+        self.captcha_user_edit = QLineEdit(str(defaults.get("captcha_user") or ""))
+        self.captcha_user_edit.setPlaceholderText("图鉴用户名，或云码令牌")
+        form.addWidget(self.captcha_user_edit, 8, 1)
+        form.addWidget(field_label("平台密码"), 8, 2)
+        self.captcha_pass_edit = QLineEdit(str(defaults.get("captcha_pass") or ""))
+        self.captcha_pass_edit.setEchoMode(QLineEdit.Password)
+        self.captcha_pass_edit.setPlaceholderText("图鉴密码；云码留空")
+        form.addWidget(self.captcha_pass_edit, 8, 3)
+        form.addWidget(field_label("验证码类型"), 9, 0)
+        self.captcha_typeid_edit = QLineEdit(str(defaults.get("captcha_typeid") or ""))
+        self.captcha_typeid_edit.setPlaceholderText("留空用默认：4~6 位字母数字（图鉴 3 / 云码 10110）")
+        self.captcha_typeid_edit.setToolTip("平台类目 id；百度安全验证以 4~6 位字符为主，出现点选再改")
+        form.addWidget(self.captcha_typeid_edit, 9, 1, 1, 3)
+        self.humanize.toggled.connect(self.warmup_edit.setEnabled)
+        self.warmup_edit.setEnabled(self.humanize.isChecked())
         range_lay.addLayout(form)
         left_col.addWidget(range_card)
         left_col.addStretch(1)
@@ -836,6 +869,11 @@ class QueryConfigDialog(QDialog):
             "outdir": self.outdir_edit.text().strip() or str(default_outdir()),
             "delay": self.delay_spin.value(),
             "captcha_retry": self.captcha_spin.value(),
+            "captcha_solver": self.captcha_solver.currentData(),
+            "captcha_platform": self.captcha_platform.currentData(),
+            "captcha_user": self.captcha_user_edit.text().strip(),
+            "captcha_pass": self.captcha_pass_edit.text(),
+            "captcha_typeid": self.captcha_typeid_edit.text().strip(),
             "humanize": self.humanize.isChecked(),
             "warmup": self.warmup_edit.text().strip(),
         }

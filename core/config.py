@@ -43,6 +43,11 @@ class JobConfig:
     captcha_wait: int = 90          # 可见模式下等待人工过验证的时长（秒）
     captcha_retry: int = 3          # 触发安全验证后，自动重试该页的次数
     captcha_retry_delay: float = 5.0  # 每次重试前的等待（秒）
+    captcha_solver: str = "none"     # none / platform / auto（auto=本地 ddddocr 优先，平台兜底）
+    captcha_platform: str = "ttshitu"  # ttshitu=图鉴 / yunma=云码
+    captcha_user: str = ""           # 图鉴用账号；云码把令牌填在这里
+    captcha_pass: str = ""           # 图鉴用密码；云码留空
+    captcha_typeid: str = ""         # 留空用平台默认类目（4~6 位字母数字）
     humanize: bool = True           # 模拟人工：先访问目标页/引擎首页，再在搜索框输入回车
     warmup_urls: list[str] = field(default_factory=list)  # 搜索前额外逛的页面（可选）
     delay_min: float = 2.0
@@ -89,6 +94,10 @@ class JobConfig:
         ):
             if d.get(key) is not None:
                 setattr(cfg, key, bool(d[key]))
+        for key in ("captcha_solver", "captcha_platform", "captcha_user",
+                    "captcha_pass", "captcha_typeid"):
+            if d.get(key) is not None:
+                setattr(cfg, key, str(d[key]).strip())
         for key in ("delay_min", "delay_max", "captcha_retry_delay"):
             if d.get(key) is not None:
                 setattr(cfg, key, float(d[key]))

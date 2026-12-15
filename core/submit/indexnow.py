@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .base import SubmitResult, Submitter, fail_all
@@ -88,3 +90,25 @@ class IndexNowSubmitter(Submitter):
             return fail_all(urls, "IndexNow 拒绝：key 文件无效", 403)
         return fail_all(urls, f"HTTP {response.status_code}：{response.text[:200]}",
                         http_status=response.status_code)
+
+ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+
+
+def new_key(length: int = 32) -> str:
+    """生成符合 IndexNow 规范的 key：小写字母 + 数字，默认 32 位。"""
+    if length < 8:
+        raise ValueError("key 至少 8 位")
+    return "".join(secrets.choice(ALPHABET) for _ in range(length))
+
+
+def write_key_file(path, key: str) -> str:
+    """把 key 写成可直接上传到站点根目录的 txt，返回实际写入路径。"""
+    text = (key or "").strip()
+    if not text:
+        raise ValueError("key 不能为空")
+    target = Path(path)
+    if target.suffix.lower() != ".txt":
+        target = target.with_suffix(".txt")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text + "\n", encoding="utf-8", newline="\n")
+    return str(target)

@@ -220,6 +220,11 @@ QLabel#MetaStrong {{ font-size: {FONT_MICRO}px; font-weight: {WEIGHT_MEDIUM}; co
 QLabel#ValueText {{ font-size: {FONT_BODY}px; color: {TEXT}; }}
 QLabel#ValueStrong {{ font-size: {FONT_BODY}px; font-weight: {WEIGHT_SEMI}; color: {TEXT}; }}
 
+/* ---------- 搜索结果预览（模拟 SERP，标题用链接色，正文用次级文字色） ---------- */
+QLabel#SerpUrl {{ font-size: {FONT_BODY}px; color: {TEXT_MUTED}; }}
+QLabel#SerpTitle {{ font-size: {FONT_EMPTY}px; font-weight: {WEIGHT_SEMI}; color: {LINK}; }}
+QLabel#SerpDesc {{ font-size: {FONT_BODY}px; color: {TEXT_SUB}; }}
+
 /* ---------- 容器 ---------- */
 QWidget#SummaryStrip {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
 QWidget#Panel {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS_CARD}px; }}
@@ -441,6 +446,13 @@ QPushButton#ThemeTab:hover {{ color: {TEXT_SUB}; background: {SURFACE_SUB}; }}
 QPushButton#ThemeTab:checked {{
     background: {PRIMARY_SOFT}; color: {PRIMARY_DARK}; border: 1px solid {PRIMARY_SOFT_BORDER};
 }}
+QPushButton#WeatherChip {{
+    background: {SURFACE_SUB}; color: {TEXT_SUB}; border: 1px solid {BORDER};
+    border-radius: {RADIUS_INPUT}px; padding: 7px 10px; text-align: left;
+    font-size: {FONT_MICRO}px; font-weight: {WEIGHT_SEMI};
+}}
+QPushButton#WeatherChip:hover {{ background: {SURFACE_ALT}; border-color: {GHOST_HOVER_BORDER}; }}
+
 QWidget#ThemeSwitch {{ background: {SURFACE_ALT}; border-radius: {RADIUS_INPUT}px; }}
 
 /* ---------- 状态圆点 ---------- */

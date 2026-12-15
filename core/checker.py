@@ -572,6 +572,28 @@ def _wait_manual_verify(sess: BrowserSession, cfg: JobConfig) -> bool:
                 return True
     return False
 
+def _try_solve_captcha(sess: BrowserSession, cfg: JobConfig, emit, tag: str) -> bool:
+    """先自动识别验证码（本地/打码平台），通过返回 True；未配置或失败返回 False。"""
+    try:
+        from .captcha import CaptchaError, SolverConfig, solve_baidu
+    except Exception:
+        return False
+    sc = SolverConfig.from_job(cfg)
+    if not sc.ready:
+        return False
+    try:
+        solve_baidu(sess.page, sc, emit)
+    except CaptchaError as exc:
+        emit({"type": "log", "level": "warn", "message": f"{tag} 自动识别验证码失败：{exc}"})
+        return False
+    except Exception as exc:
+        emit({"type": "log", "level": "warn", "message": f"{tag} 自动识别验证码异常：{exc}"})
+        return False
+    passed = not sess.blocked_reason(sess.page.url)
+    emit({"type": "log", "level": "ok" if passed else "warn",
+          "message": f"{tag} 验证码自动识别后{'已通过' if passed else '仍在验证页'}"})
+    return passed
+
 
 def _wait_page_ready(sess: BrowserSession, cfg: JobConfig) -> None:
     """等结果容器出现、关掉 Cookie 弹窗；失败不抛异常，交给后面的解析。"""
@@ -746,6 +768,9 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                             _wait_page_ready(sess, cfg)
                             reason = sess.blocked_reason(url)
                             retries = max(0, int(cfg.captcha_retry))
+                            # 配了识别器就直接过验证；没配或失败再看能不能等人工
+                            if reason and _try_solve_captcha(sess, cfg, emit, f"[{label}] {kw}"):
+                                reason = ""
                             # 可见模式下先等人工过验证，避免把用户正在操作的窗口关掉
                             if reason and not cfg.headless and cfg.captcha_wait > 0:
                                 if _wait_manual_verify(sess, cfg):
@@ -787,7 +812,9 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                                           "message": f"[{label}] {kw} · 第 {page_no} 页重启浏览器后重试通过"
                                                      f"（第 {attempt} 次）"})
                             if status == "ok" and reason:
-                                if _wait_manual_verify(sess, cfg):
+                                if _try_solve_captcha(sess, cfg, emit, f"[{label}] {kw}"):
+                                    reason = ""
+                                elif _wait_manual_verify(sess, cfg):
                                     reason = ""
                                 else:
                                     status = "captcha"

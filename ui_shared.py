@@ -20,7 +20,7 @@ from core.config import ENGINE_LABEL
 from ui_theme import DOT_SIZE, FONT_MICRO, PRIMARY_DARK, STAT_STRIP_HEIGHT, plain
 
 APP_NAME = "收录查询工具"
-APP_VERSION = "6.44.0"
+APP_VERSION = "6.49.0"
 APP_AUTHOR = "aromer"
 APP_GITHUB_HANDLE = "@TD-yios"
 APP_GITHUB_URL = "https://github.com/TD-yios/index-checker"
@@ -153,6 +153,11 @@ def default_query_settings() -> dict[str, Any]:
         "outdir": str(default_outdir()),
         "delay": 2.0,
         "captcha_retry": 3,
+        "captcha_solver": "none",
+        "captcha_platform": "ttshitu",
+        "captcha_user": "",
+        "captcha_pass": "",
+        "captcha_typeid": "",
         "humanize": True,
         "warmup": "",
     }
@@ -167,6 +172,7 @@ def load_query_settings(settings: QSettings) -> dict[str, Any]:
             if isinstance(loaded, dict):
                 for key in ("pages", "headless", "stop_on_hit", "screenshot_all", "outdir", "delay",
                             "captcha_retry", "humanize", "warmup", "organic_only", "lock_target_url",
+                        "captcha_solver", "captcha_platform", "captcha_user", "captcha_pass", "captcha_typeid",
                             "screenshot_suggest", "screenshot_related"):
                     if key in loaded:
                         data[key] = loaded[key]

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.config import ENGINE_LABEL, JobConfig
+from core.weather import WeatherService
 from core.library import KeywordLibrary
 from ui_audit import AuditPage
 from ui_dialogs import AboutDialog, QueryConfigDialog
@@ -33,6 +34,9 @@ from ui_library import LibraryPage
 from ui_pages import DashboardPage, ReportsPage
 from ui_query import QueryPage
 from ui_submit import SubmitPage
+from ui_backlinks import BacklinksPage
+from ui_weather import WeatherChip, WeatherDialog
+from ui_suggest import SuggestPage
 from ui_shared import (
     APP_VERSION, ENGINE_ORDER, RunLogger, RunnerThread, SingleInstance,
     app_data_dir, browser_summary, default_outdir, link_button, load_query_settings,
@@ -134,11 +138,13 @@ class MainWindow(QMainWindow):
         nav_items = [
             ("dashboard", "工作台"),
             ("library", "关键词库"),
+            ("suggest", "关键词挖掘"),
             ("query", "查询任务"),
             ("reports", "报告中心"),
             ("history", "查询历史"),
             ("audit", "整站审计"),
             ("submit", "URL 提交"),
+            ("backlinks", "外链台账"),
         ]
         for key, label in nav_items:
             btn = QPushButton(label)
@@ -151,6 +157,12 @@ class MainWindow(QMainWindow):
             side_lay.addWidget(btn)
 
         side_lay.addStretch(1)
+
+        self.weather_service = WeatherService()
+        self.weather_chip = WeatherChip(self.weather_service, self)
+        self.weather_chip.clicked.connect(self.open_weather)
+        side_lay.addWidget(self.weather_chip)
+        side_lay.addSpacing(10)
 
         line = make_divider()
         side_lay.addWidget(line)
@@ -194,20 +206,24 @@ class MainWindow(QMainWindow):
         root.addWidget(self.stack, 1)
 
         self.library_page = LibraryPage(self)
+        self.suggest_page = SuggestPage(self)
         self.dashboard_page = DashboardPage(self)
         self.query_page = QueryPage(self)
         self.reports_page = ReportsPage(self)
         self.history_page = HistoryPage(self)
         self.audit_page = AuditPage(self)
         self.submit_page = SubmitPage(self)
+        self.backlinks_page = BacklinksPage(self)
         self.pages = {
             "dashboard": self.dashboard_page,
             "library": self.library_page,
+            "suggest": self.suggest_page,
             "query": self.query_page,
             "reports": self.reports_page,
             "history": self.history_page,
             "audit": self.audit_page,
             "submit": self.submit_page,
+            "backlinks": self.backlinks_page,
         }
         for page in self.pages.values():
             self.stack.addWidget(page)
@@ -322,6 +338,12 @@ class MainWindow(QMainWindow):
             self.audit_page.refresh()
         elif key == "submit":
             self.submit_page.refresh()
+        elif key == "backlinks":
+            self.backlinks_page.refresh()
+
+    def open_weather(self) -> None:
+        dlg = WeatherDialog(self.weather_service, self)
+        dlg.exec()
 
     def open_about(self) -> None:
         AboutDialog(self).exec()
@@ -483,6 +505,11 @@ class MainWindow(QMainWindow):
             delay_min=delay_avg * 0.7,
             delay_max=delay_avg * 1.5,
             captcha_retry=int(values.get("captcha_retry", 3) or 0),
+            captcha_solver=str(values.get("captcha_solver") or "none"),
+            captcha_platform=str(values.get("captcha_platform") or "ttshitu"),
+            captcha_user=str(values.get("captcha_user") or ""),
+            captcha_pass=str(values.get("captcha_pass") or ""),
+            captcha_typeid=str(values.get("captcha_typeid") or ""),
             humanize=bool(values.get("humanize", True)),
             warmup_urls=warmup_urls,
             output_dir=str(run_dir),
