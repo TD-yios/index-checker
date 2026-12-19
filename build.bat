@@ -62,6 +62,7 @@ echo WORK=%WORK%
     --hidden-import core.backlinks ^
     --hidden-import core.seolink ^
     --hidden-import core.backlink_submit ^
+    --hidden-import core.urlindex ^
     --collect-submodules core.submit ^
     --hidden-import socks ^
     --hidden-import googleapiclient.discovery ^

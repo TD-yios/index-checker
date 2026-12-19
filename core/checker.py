@@ -1,16 +1,19 @@
 from __future__ import annotations
 
+import copy
 import os
 import random
 import re
 import sys
 import time
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .browser import select_browser
 from .config import ENGINE_LABEL, JobConfig, normalize_domain, normalize_url_key
+from .proxy import lookup_exit_location
 from .engines import (KIND_LABEL, RELATED_JS, RELATED_LABELS, SUGGEST_JS, UA, ResultItem,
                       calc_global_rank, decode_wrapped_url, get_engine, judge_hit)
 from .report import write_reports
@@ -87,6 +90,69 @@ def _ua_for(version: str) -> str:
     )
 
 
+_ANDROID_UA = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/{ver} Mobile Safari/537.36"
+)
+
+
+def _mobile_device(pw: Any, version: str) -> dict[str, Any]:
+    """取 Playwright 内置 Pixel 7 描述并同步本机 Chrome 主版本，避免 UA/UA-CH 打架。"""
+    dev: dict[str, Any] = {}
+    try:
+        devices = getattr(pw, "devices", {}) or {}
+        dev = dict(devices.get("Pixel 7") or {})
+    except Exception:
+        dev = {}
+    major = (version or "").split(".")[0].strip()
+    ver = f"{major}.0.0.0" if major.isdigit() else "131.0.0.0"
+    ua = str(dev.get("user_agent") or _ANDROID_UA.format(ver=ver))
+    if major.isdigit():
+        ua = re.sub(r"Chrome/\d+(?:\.\d+)*", f"Chrome/{ver}", ua)
+    viewport = dev.get("viewport") or {"width": 412, "height": 839}
+    screen = dev.get("screen") or {"width": 412, "height": 915}
+    return {
+        "name": "Pixel 7",
+        "user_agent": ua,
+        "viewport": {"width": int(viewport.get("width") or 412),
+                     "height": int(viewport.get("height") or 839)},
+        "screen": {"width": int(screen.get("width") or 412),
+                   "height": int(screen.get("height") or 915)},
+        "device_scale_factor": float(dev.get("device_scale_factor") or 2.625),
+    }
+
+
+def _screen_size() -> tuple[int, int]:
+    """取主显示器分辨率（CSS 像素）；拿不到时退回 1920x1080。"""
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        width = int(user32.GetSystemMetrics(0))
+        height = int(user32.GetSystemMetrics(1))
+        if width >= 800 and height >= 600:
+            return width, height
+    except Exception:
+        pass
+    return 1920, 1080
+
+
+def _init_script(mobile: bool = False) -> str:
+    """只兜底 webdriver；移动端额外对齐 platform，语言/插件/显卡保持 Chrome 原生。"""
+    extra = ""
+    if mobile:
+        extra = """
+  try {
+    Object.defineProperty(navigator, 'platform', {get: () => 'Linux armv8l'});
+  } catch (e) {}
+"""
+    return """
+(() => {
+  if (navigator.webdriver !== false) {
+    Object.defineProperty(navigator, 'webdriver', {get: () => false});
+  }
+""" + extra + "})();\n"
+
+
 def safe_name(text: str, limit: int = 40) -> str:
     s = _BAD_CHARS.sub("_", text).strip(" ._")
     return (s[:limit] or "keyword")
@@ -105,6 +171,10 @@ class BrowserSession:
         self.page = None
         self._visited_target = ""
 
+    @property
+    def is_mobile(self) -> bool:
+        return str(getattr(self.cfg, "device", "desktop") or "desktop").strip().lower() == "mobile"
+
     def start(self) -> None:
         from playwright.sync_api import sync_playwright
 
@@ -120,20 +190,34 @@ class BrowserSession:
         elif choice.mode == "playwright":
             self.emit({"type": "log", "level": "warn",
                        "message": "未检测到本机 Chrome / Edge 和内置浏览器，将尝试 Playwright Chromium"})
-        profile = data_dir() / "profiles" / choice.profile_key / self.name
+        profile_name = f"{self.name}_mobile" if self.is_mobile else self.name
+        profile = data_dir() / "profiles" / choice.profile_key / profile_name
         profile.mkdir(parents=True, exist_ok=True)
 
+        geo = lookup_exit_location(proxy) if proxy else {}
+        timezone_id = str(geo.get("timezone") or "Asia/Shanghai")
+        if geo:
+            country = str(geo.get("country") or geo.get("country_code") or "").strip()
+            city = str(geo.get("city") or "").strip()
+            place = country if (not city or city.lower() in country.lower()) else f"{country} {city}".strip()
+            self.emit({"type": "log", "level": "info",
+                       "message": f"{ENGINE_LABEL[self.name]} 代理出口：{place or '未知'} · 时区 {timezone_id}"})
+        screen_w, screen_h = _screen_size()
+        locale = "zh-CN"
         self._pw = sync_playwright().start()
         launch_opts: dict[str, Any] = dict(
             user_data_dir=str(profile),
             headless=self.cfg.headless,
             proxy={"server": proxy} if proxy else None,
-            locale="zh-CN",
-            timezone_id="Asia/Shanghai",
-            viewport={"width": 1440, "height": 900},
+            locale=locale,
+            timezone_id=timezone_id,
+            viewport={"width": min(1440, screen_w),
+                      "height": min(900, max(600, screen_h - 140))},
+            screen={"width": screen_w, "height": screen_h},
             args=[
                 "--disable-blink-features=AutomationControlled",
                 "--disable-features=IsolateOrigins,site-per-process",
+                "--force-webrtc-ip-handling-policy=default_public_interface_only",
                 "--lang=zh-CN",
             ],
         )
@@ -141,17 +225,25 @@ class BrowserSession:
             launch_opts["channel"] = choice.channel
         elif choice.executable:
             launch_opts["executable_path"] = str(choice.executable)
-        launch_opts["user_agent"] = _ua_for(choice.version)
+        if self.is_mobile:
+            mob = _mobile_device(self._pw, choice.version)
+            launch_opts.update({
+                "user_agent": mob["user_agent"],
+                "viewport": mob["viewport"],
+                "screen": mob["screen"],
+                "device_scale_factor": mob["device_scale_factor"],
+                "is_mobile": True,
+                "has_touch": True,
+            })
+            self.emit({"type": "log", "level": "info",
+                       "message": f"{ENGINE_LABEL[self.name]} 移动端模式：{mob['name']} · "
+                                  f"{mob['viewport']['width']}×{mob['viewport']['height']} @"
+                                  f"{mob['device_scale_factor']:g}x · 触控"})
+        else:
+            launch_opts["user_agent"] = _ua_for(choice.version)
         self.ctx = self._pw.chromium.launch_persistent_context(**launch_opts)
         try:
-            self.ctx.add_init_script(
-                """
-                Object.defineProperty(navigator, 'webdriver', {get: () => undefined});
-                Object.defineProperty(navigator, 'languages', {get: () => ['zh-CN','zh','en']});
-                Object.defineProperty(navigator, 'plugins', {get: () => [1,2,3,4,5]});
-                window.chrome = window.chrome || {runtime: {}};
-                """
-            )
+            self.ctx.add_init_script(_init_script(self.is_mobile))
         except Exception:
             pass
         self.page = self.ctx.pages[0] if self.ctx.pages else self.ctx.new_page()
@@ -160,6 +252,27 @@ class BrowserSession:
             self.emit({"type": "log", "level": "warn",
                        "message": f"{ENGINE_LABEL[self.name]} 在无头模式下通常不返回下拉词；"
                                   "要截下拉词请关闭「后台运行（无头）」"})
+
+    def restart_visible(self) -> None:
+        """关闭当前无头会话，以可见浏览器窗口重启（用于弹出人工过验证码）。"""
+        self.close()
+        old_cfg = self.cfg
+        cfg = copy.copy(self.cfg)
+        cfg.headless = False
+        self.cfg = cfg
+        try:
+            self.start()
+            try:
+                self.page.bring_to_front()
+            except Exception:
+                pass
+        except Exception:
+            self.cfg = old_cfg
+            try:
+                self.close()
+            except Exception:
+                pass
+            raise
 
     # ---------- helpers ----------
     def dismiss_overlays(self) -> None:
@@ -176,6 +289,49 @@ class BrowserSession:
     # ---------- 拟人化：先逛再搜，降低触发安全验证的概率 ----------
     def _dwell(self, low: float, high: float) -> None:
         self.page.wait_for_timeout(int(random.uniform(low, high) * 1000))
+
+    def wait_results(self, timeout_s: float, poll_ms: int = 400) -> str:
+        """等结果容器出现；零结果页没有容器，靠引擎的空结果文案提前结束等待。
+
+        返回 results（有结果容器）/ empty（零结果页）/ timeout（都没等到）。
+        """
+        deadline = time.time() + max(0.5, float(timeout_s))
+        mobile = bool(getattr(self, "is_mobile", False))
+        if mobile and hasattr(self.engine, "wait_selector_for"):
+            wait_sel = self.engine.wait_selector_for(True)
+        else:
+            wait_sel = getattr(self.engine, "wait_selector", "")
+        if mobile and hasattr(self.engine, "empty_markers_for"):
+            markers = tuple(self.engine.empty_markers_for(True) or ())
+        else:
+            markers = tuple(getattr(self.engine, "empty_markers", ()) or ())
+        captcha_sels = tuple(getattr(self.engine, "captcha_selectors", ()) or ())
+        while True:
+            try:
+                if self.page.query_selector(wait_sel):
+                    return "results"
+            except Exception:
+                return "timeout"
+            for sel in captcha_sels:
+                try:
+                    el = self.page.query_selector(sel)
+                    if el is not None and (not hasattr(el, "is_visible") or el.is_visible()):
+                        return "captcha"
+                except Exception:
+                    pass
+            if markers:
+                try:
+                    body = self.page.inner_text("body")[:1500]
+                except Exception:
+                    body = ""
+                if body and any(m in body for m in markers):
+                    return "empty"
+            if time.time() >= deadline:
+                return "timeout"
+            try:
+                self.page.wait_for_timeout(poll_ms)
+            except Exception:
+                return "timeout"
 
     def _safe_goto(self, url: str, timeout_s: float = 20.0) -> bool:
         if not url:
@@ -205,12 +361,17 @@ class BrowserSession:
         for url in self.cfg.warmup_urls:
             if self._safe_goto(url):
                 self._dwell(1.5, 3.5)
-        if self.engine.home_url and self._safe_goto(self.engine.home_url):
+        home = (self.engine.home_url_for(bool(getattr(self, "is_mobile", False)))
+                if hasattr(self.engine, "home_url_for") else self.engine.home_url)
+        if home and self._safe_goto(home):
             self._dwell(1.2, 2.6)
 
     def _pick_search_input(self):
         """优先用引擎指定的搜索框；新版页面常把可见框换成 textarea，退化为“最大的可见输入框”。"""
-        for sel in self.engine.search_inputs:
+        mobile = bool(getattr(self, "is_mobile", False))
+        inputs = (self.engine.search_inputs_for(mobile)
+                  if hasattr(self.engine, "search_inputs_for") else self.engine.search_inputs)
+        for sel in inputs:
             try:
                 el = self.page.query_selector(sel)
             except Exception:
@@ -244,7 +405,9 @@ class BrowserSession:
         """从首页搜索框逐字输入关键词再回车，返回是否成功提交搜索。"""
         if not self.cfg.humanize:
             return False
-        home = self.engine.home_url
+        mobile = bool(getattr(self, "is_mobile", False))
+        home = (self.engine.home_url_for(mobile)
+                if hasattr(self.engine, "home_url_for") else self.engine.home_url)
         if not home or not self.engine.human_typing:
             return False
         self.visit_target(target_url)
@@ -273,15 +436,116 @@ class BrowserSession:
         except Exception:
             return False
         try:
-            self.page.wait_for_selector(self.engine.wait_selector,
-                                        timeout=self.cfg.wait_timeout * 1000)
+            self.page.wait_for_load_state(
+                "domcontentloaded", timeout=int(min(self.cfg.wait_timeout, 15) * 1000))
         except Exception:
             pass
+        self.wait_results(self.cfg.wait_timeout)
         url = (self.page.url or "").lower()
-        tokens = self.engine.search_url_tokens
+        tokens = (self.engine.search_url_tokens_for(mobile)
+                  if hasattr(self.engine, "search_url_tokens_for") else self.engine.search_url_tokens)
         if tokens and not any(t in url for t in tokens):
             return False   # 没进结果页（可能落到 AI 对话页），交给调用方回退到直连
-        return url.rstrip("/") != self.engine.home_url.rstrip("/").lower()
+        return url.rstrip("/") != home.rstrip("/").lower()
+
+    def _baidu_mobile_next_page(self, page_no: int, per_page: int) -> bool:
+        """手机百度下一页链接带一次性参数，直接拿页面里的链接跳转才有效。"""
+        target = (page_no - 1) * per_page
+        try:
+            anchors = self.page.query_selector_all('a.new-nextpage-only, a[href*="pn="]')
+        except Exception:
+            anchors = []
+        chosen_href = ""
+        for a in anchors:
+            try:
+                href = a.get_attribute("href") or ""
+            except Exception:
+                continue
+            if not href:
+                continue
+            try:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+                values = [str(v) for v in (q.get("pn") or [])]
+            except Exception:
+                continue
+            if str(target) not in values:
+                continue
+            if not chosen_href:
+                chosen_href = href
+            try:
+                cls = a.get_attribute("class") or ""
+            except Exception:
+                cls = ""
+            if "new-nextpage" in cls:
+                chosen_href = href
+                break
+        if not chosen_href:
+            return False
+        url = urllib.parse.urljoin(self.page.url or "", chosen_href)
+        try:
+            self.page.goto(url, wait_until="domcontentloaded",
+                           timeout=self.cfg.wait_timeout * 1000)
+        except Exception:
+            return False
+        deadline = time.time() + min(float(self.cfg.wait_timeout), 10.0)
+        while time.time() < deadline:
+            cur = self.page.url or ""
+            if f"pn={target}" in cur:
+                break
+            self.page.wait_for_timeout(200)
+        self.page.wait_for_timeout(700)
+        return True
+
+    def _toutiao_next_page(self, page_no: int, per_page: int) -> bool:
+        """点击头条结果页已有的翻页入口；手机版依赖首屏生成的 search_id 和 start_index。"""
+        mobile = bool(getattr(self, "is_mobile", False))
+        if mobile:
+            target = (page_no - 1) * per_page
+            chosen = None
+            try:
+                anchors = self.page.query_selector_all('a[href*="start_index="]')
+            except Exception:
+                anchors = []
+            for a in anchors:
+                try:
+                    href = a.get_attribute("href") or ""
+                    q = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+                    idx = int((q.get("start_index") or [""])[0] or -1)
+                except Exception:
+                    continue
+                if idx != target:
+                    continue
+                try:
+                    box = a.bounding_box()
+                    if not box or box.get("width", 0) <= 0 or box.get("height", 0) <= 0:
+                        continue
+                except Exception:
+                    pass
+                chosen = a
+                break
+            if not chosen:
+                return False
+            try:
+                chosen.click(timeout=min(self.cfg.wait_timeout, 10) * 1000)
+            except Exception:
+                return False
+            deadline = time.time() + min(float(self.cfg.wait_timeout), 10.0)
+            while time.time() < deadline:
+                cur = self.page.url or ""
+                if f"start_index={target}" in cur:
+                    break
+                self.page.wait_for_timeout(200)
+            # 结果列表由前端异步渲染，等切换稳定后再交给 wait_results 解析。
+            self.page.wait_for_timeout(900)
+            return True
+
+        next_link = self.page.get_by_text("下一页", exact=True)
+        if next_link.count() == 0:
+            return False
+        next_link.first.click(timeout=self.cfg.wait_timeout * 1000)
+        # 头条翻页是前端请求，URL 会在点击后带上 search_id。
+        self.page.wait_for_timeout(1200)
+        return True
 
     def navigate_search(self, keyword: str, page_no: int, per_page: int,
                         target_url: str = "") -> str:
@@ -289,29 +553,38 @@ class BrowserSession:
         if page_no == 1 and per_page == self.engine.page_size and self.cfg.humanize:
             if self.human_search(keyword, target_url):
                 return self.page.url
+        mobile = bool(getattr(self, "is_mobile", False))
         if self.name == "toutiao" and page_no > 1:
-            next_link = self.page.get_by_text("下一页", exact=True)
-            if next_link.count() == 0:
+            if not self._toutiao_next_page(page_no, per_page):
                 return ""
-            next_link.first.click(timeout=self.cfg.wait_timeout * 1000)
-            # 头条翻页是前端请求，URL 会在点击后带上 search_id。
-            self.page.wait_for_timeout(1200)
             return self.page.url
+        if mobile and page_no > 1 and getattr(self.engine, "mobile_paginate_click", False):
+            if self.name == "baidu":
+                if not self._baidu_mobile_next_page(page_no, per_page):
+                    return ""
+                return self.page.url
 
-        url = self.engine.build_url(keyword, page_no, per_page)
+        if mobile and getattr(self.engine, "mobile_build_url", False):
+            url = self.engine.build_url(keyword, page_no, per_page, mobile=True)
+        else:
+            url = self.engine.build_url(keyword, page_no, per_page)
         self.page.goto(url, timeout=self.cfg.wait_timeout * 1000, wait_until="domcontentloaded")
         return self.page.url
 
     def reopen_page(self, keyword: str, page_no: int, per_page: int,
                     target_url: str = "") -> str:
-        """会话重启后回到刚才那一页：头条翻页依赖首屏 search_id，要从第 1 页重点过去。"""
-        if self.name == "toutiao" and page_no > 1:
-            if not self.navigate_search(keyword, 1, per_page, target_url):
+        """会话重启后回到刚才那一页：依赖页面翻页链接的引擎要从第 1 页重放过去。"""
+        click_pages = (self.name == "toutiao"
+                       or (self.is_mobile and getattr(self.engine, "mobile_paginate_click", False)))
+        if page_no > 1 and click_pages:
+            last = self.navigate_search(keyword, 1, per_page, target_url)
+            if not last:
                 return ""
             for p in range(2, page_no + 1):
-                if not self.navigate_search(keyword, p, per_page):
+                last = self.navigate_search(keyword, p, per_page)
+                if not last:
                     return ""
-            return self.page.url
+            return last or ""
         return self.navigate_search(keyword, page_no, per_page, target_url)
 
     def resolve_url(self, url: str) -> str:
@@ -370,7 +643,17 @@ class BrowserSession:
             body = self.page.inner_text("body")[:2000]
         except Exception:
             body = ""
-        return self.engine.blocked_reason(url, body)
+        reason = self.engine.blocked_reason(url, body)
+        if reason:
+            return reason
+        for sel in tuple(getattr(self.engine, "captcha_selectors", ()) or ()):
+            try:
+                el = self.page.query_selector(sel)
+                if el is not None and (not hasattr(el, "is_visible") or el.is_visible()):
+                    return f"{self.engine.label}触发安全验证，请降低频率或在可见模式下人工验证"
+            except Exception:
+                continue
+        return ""
 
     def mark_hits(self, hits: list[dict[str, Any]]) -> int:
         if not hits:
@@ -389,6 +672,8 @@ class BrowserSession:
                 label, color = "竞价广告", "#B91C1C"
             else:
                 label, color = str(h.get("type") or "命中"), "#475467"
+            if h.get("label"):
+                label = str(h["label"])
             payload.append({"id": h.get("hit_id") or "", "label": label, "color": color})
         try:
             return int(self.page.evaluate(MARK_HITS_JS, payload) or 0)
@@ -433,6 +718,11 @@ class BrowserSession:
 
     def capture_suggestions(self, keyword: str, path: Path) -> list[str]:
         """在结果页搜索框里重新输入关键词，截取联想下拉面板并返回词条。"""
+        origin_url = ""
+        try:
+            origin_url = self.page.url or ""
+        except Exception:
+            origin_url = ""
         el = self._pick_search_input()
         if not el:
             return []
@@ -456,9 +746,14 @@ class BrowserSession:
         deadline = time.time() + 3.2
         while time.time() < deadline:
             try:
+                mobile = bool(getattr(self, "is_mobile", False))
+                sels = (self.engine.suggest_selectors_for(mobile)
+                        if hasattr(self.engine, "suggest_selectors_for") else self.engine.suggest_selectors)
+                item_sels = (self.engine.suggest_items_for(mobile)
+                             if hasattr(self.engine, "suggest_items_for") else self.engine.suggest_items)
                 payload = self.page.evaluate(SUGGEST_JS, {
-                    "sels": list(self.engine.suggest_selectors),
-                    "itemSels": list(self.engine.suggest_items),
+                    "sels": list(sels),
+                    "itemSels": list(item_sels),
                 })
             except Exception:
                 payload = None
@@ -485,6 +780,13 @@ class BrowserSession:
             self.page.keyboard.press("Escape")
         except Exception:
             pass
+        if self.is_mobile and origin_url:
+            try:
+                self.page.goto(origin_url, wait_until="domcontentloaded",
+                               timeout=int(min(self.cfg.wait_timeout, 15) * 1000))
+                self.wait_results(min(self.cfg.wait_timeout, 15))
+            except Exception:
+                pass
         return words
 
     def capture_related(self, path: Path) -> str:
@@ -499,11 +801,14 @@ class BrowserSession:
             except Exception:
                 info = None
             if not info:
-                # 部分引擎的相关搜索要滚到底部才渲染
+                # 部分引擎的相关搜索要滚到底部才渲染，且移动端可能异步加载，轮询等待几秒
                 try:
                     self.page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-                    self.page.wait_for_timeout(900)
-                    info = self.page.evaluate(RELATED_JS, list(RELATED_LABELS))
+                    for _ in range(10):
+                        self.page.wait_for_timeout(400)
+                        info = self.page.evaluate(RELATED_JS, list(RELATED_LABELS))
+                        if info:
+                            break
                 except Exception:
                     info = None
             if not info:
@@ -551,24 +856,26 @@ class BrowserSession:
             pass
 
 
-def _wait_manual_verify(sess: BrowserSession, cfg: JobConfig) -> bool:
+def _wait_manual_verify(sess: BrowserSession, cfg: JobConfig, announce: bool = True) -> bool:
     """可见模式下等待用户在浏览器里通过验证码。"""
     if cfg.headless or cfg.captcha_wait <= 0:
         return False
-    sess.emit({
-        "type": "log",
-        "level": "warn",
-        "message": "检测到安全验证，请在弹出的浏览器窗口中完成验证（最多等待 %d 秒）" % cfg.captcha_wait,
-    })
+    if announce:
+        sess.emit({
+            "type": "log",
+            "level": "warn",
+            "message": "检测到安全验证，请在弹出的浏览器窗口中完成验证（最多等待 %d 秒）" % cfg.captcha_wait,
+        })
     deadline = time.time() + cfg.captcha_wait
+    mobile = str(getattr(cfg, "device", "desktop") or "desktop").lower() == "mobile"
+    if mobile and hasattr(sess.engine, "wait_selector_for"):
+        wait_sel = sess.engine.wait_selector_for(True)
+    else:
+        wait_sel = sess.engine.wait_selector
     while time.time() < deadline:
         sess.page.wait_for_timeout(1500)
-        if sess.page.query_selector(sess.engine.wait_selector):
-            try:
-                body = sess.page.inner_text("body")[:1500]
-            except Exception:
-                body = ""
-            if not sess.engine.blocked_reason(sess.page.url, body):
+        if sess.page.query_selector(wait_sel):
+            if not sess.blocked_reason(sess.page.url):
                 return True
     return False
 
@@ -597,9 +904,13 @@ def _try_solve_captcha(sess: BrowserSession, cfg: JobConfig, emit, tag: str) -> 
 
 def _wait_page_ready(sess: BrowserSession, cfg: JobConfig) -> None:
     """等结果容器出现、关掉 Cookie 弹窗；失败不抛异常，交给后面的解析。"""
+    waiter = getattr(sess, "wait_results", None)
     try:
-        sess.page.wait_for_selector(sess.engine.wait_selector,
-                                    timeout=cfg.wait_timeout * 1000 // 2)
+        if callable(waiter):
+            waiter(cfg.wait_timeout / 2.0)
+        else:
+            sess.page.wait_for_selector(sess.engine.wait_selector,
+                                        timeout=cfg.wait_timeout * 1000 // 2)
     except Exception:
         pass
     sess.page.wait_for_timeout(1200)
@@ -746,7 +1057,11 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                 for page_no in range(1, cfg.max_pages + 1):
                     if stop_flag and stop_flag():
                         break
-                    url = sess.engine.build_url(kw, page_no, cfg.results_per_page)
+                    mobile = str(getattr(cfg, "device", "desktop") or "desktop").lower() == "mobile"
+                    if mobile and getattr(sess.engine, "mobile_build_url", False):
+                        url = sess.engine.build_url(kw, page_no, cfg.results_per_page, mobile=True)
+                    else:
+                        url = sess.engine.build_url(kw, page_no, cfg.results_per_page)
                     emit({"type": "log", "level": "info",
                           "message": f"[{label}] {kw} · 第 {page_no} 页"})
                     status = "ok"
@@ -819,26 +1134,15 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                                 else:
                                     status = "captcha"
                                     message = reason if not attempt else f"{reason}（已重启浏览器重试 {attempt} 次）"
-                            if status == "ok" and page_no == 1 and cfg.screenshot_suggest:
-                                suggest_path = (outdir / engine_name /
-                                                f"{fname_base}_{engine_name}_p1_suggest.png")
-                                emit({"type": "log", "level": "info",
-                                      "message": f"[{label}] {kw} · 截取搜索框下拉词…"})
-                                suggest_words = sess.capture_suggestions(kw, suggest_path)
-                                if suggest_words and suggest_path.is_file():
-                                    suggest_shot = str(suggest_path)
-                                    emit({"type": "log", "level": "ok",
-                                          "message": f"[{label}] {kw} · 下拉词 {len(suggest_words)} 条"})
-                                else:
-                                    suggest_words = []
-                                    emit({"type": "log", "level": "warn",
-                                          "message": f"[{label}] {kw} · 未获取到下拉词"
-                                                     "（该引擎未返回联想面板，或当前为无头模式）"})
                             if status == "ok":
                                 # 头条页首热榜/聚合卡片可能比自然结果先渲染，
                                 # 第一次只看到非自然卡片时再等一次，避免慢网误报无结果。
                                 for parse_attempt in range(2):
-                                    raw = sess.page.evaluate(sess.engine.extract_js()) or []
+                                    mobile = str(getattr(cfg, "device", "desktop") or "desktop").lower() == "mobile"
+                                    if mobile:
+                                        raw = sess.page.evaluate(sess.engine.extract_js(True)) or []
+                                    else:
+                                        raw = sess.page.evaluate(sess.engine.extract_js()) or []
                                     items = sess.engine.parse_items(raw)
                                     sess.enrich(items, target)
                                     if (sess.name in ("toutiao", "bing") and parse_attempt == 0
@@ -908,6 +1212,24 @@ def run_job(cfg: JobConfig, emit: Emit, stop_flag: Optional[Callable[[], bool]] 
                             html_path.write_text(sess.page.content(), encoding="utf-8")
                         except Exception:
                             pass
+
+                    # 下拉词截图会改写结果页搜索框（移动端还会打开联想浮层），放到结果截图和解析之后，
+                    # 避免影响命中判定、整页截图和后续翻页。
+                    if status == "ok" and page_no == 1 and cfg.screenshot_suggest:
+                        suggest_path = (outdir / engine_name /
+                                        f"{fname_base}_{engine_name}_p1_suggest.png")
+                        emit({"type": "log", "level": "info",
+                              "message": f"[{label}] {kw} · 截取搜索框下拉词…"})
+                        suggest_words = sess.capture_suggestions(kw, suggest_path)
+                        if suggest_words and suggest_path.is_file():
+                            suggest_shot = str(suggest_path)
+                            emit({"type": "log", "level": "ok",
+                                  "message": f"[{label}] {kw} · 下拉词 {len(suggest_words)} 条"})
+                        else:
+                            suggest_words = []
+                            emit({"type": "log", "level": "warn",
+                                  "message": f"[{label}] {kw} · 未获取到下拉词"
+                                             "（该引擎未返回联想面板，或当前为无头模式）"})
 
                     if hits_this_page:
                         stats["hits"] += len(hits_this_page)

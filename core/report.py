@@ -78,7 +78,8 @@ def embed_screenshots(ws, rows, header_row: int, col_idx: int, keep: list[Any],
             cell.value = None
             keep.append(buf)  # 保存工作簿前不能让字节流被回收
         except Exception:
-            cell.value = path.name
+            # 不回退写入文件名/路径：截图必须作为图片嵌入单元格
+            cell.value = "截图读取失败"
 
 
 def _write_xlsx(path: Path, summary_rows, detail_rows, hit_rows, meta: dict[str, Any]) -> bool:

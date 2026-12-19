@@ -704,7 +704,10 @@ class AuditStore:
 
     def urls_by_kind(self, run_id: int, kind: str, limit: int = 500) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT i.url, i.detail, p.status, p.title, p.depth, p.inlinks, p.ms "
+            "SELECT i.url, i.detail, p.status, p.title, p.depth, p.inlinks, p.ms, "
+            "p.rendered, "
+            "(SELECT COUNT(*) FROM audit_issues i2 "
+            " WHERE i2.run_id = i.run_id AND i2.url = i.url) AS issues "
             "FROM audit_issues i LEFT JOIN audit_pages p "
             "  ON p.run_id = i.run_id AND p.url = i.url "
             "WHERE i.run_id=? AND i.kind=? ORDER BY p.depth DESC, i.id LIMIT ?",

@@ -746,6 +746,7 @@ class _Crawler:
                         "type": "page", "run_id": run_id, "url": row["url"],
                         "status": row["status"], "depth": row["depth"],
                         "crawled": crawled, "queued": len(queue),
+                        "inflight": len(in_flight),
                         "title": row["title"], "error": row["error"],
                     })
             if self._renderer is not None:      # 在同一线程里关掉 Playwright

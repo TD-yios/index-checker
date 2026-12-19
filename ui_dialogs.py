@@ -577,7 +577,7 @@ class QueryConfigDialog(QDialog):
         body = QHBoxLayout()
         body.setSpacing(16)
         left_col = QVBoxLayout()
-        left_col.setSpacing(16)
+        left_col.setSpacing(12)
         right_col = QVBoxLayout()
         right_col.setSpacing(16)
         body.addLayout(left_col, 1)
@@ -587,24 +587,40 @@ class QueryConfigDialog(QDialog):
         engine_card, engine_lay = self._section("搜索引擎", "可多选；谷歌在国内通常需要代理。")
         engine_grid = QGridLayout()
         engine_grid.setHorizontalSpacing(8)
-        engine_grid.setVerticalSpacing(8)
+        engine_grid.setVerticalSpacing(6)
         self.engine_checks: dict[str, QCheckBox] = {}
         for idx, name in enumerate(ENGINE_ORDER):
             cb = QCheckBox(ENGINE_LABEL[name])
             cb.setObjectName("EngineCheck")
-            cb.setMinimumHeight(40)
+            cb.setMinimumHeight(34)
             cb.setChecked(bool((defaults.get("engines") or {}).get(name, name != "google")))
             self.engine_checks[name] = cb
-            engine_grid.addWidget(cb, idx // 2, idx % 2)
-        engine_grid.setColumnStretch(0, 1)
-        engine_grid.setColumnStretch(1, 1)
+            engine_grid.addWidget(cb, 0, idx)
+            engine_grid.setColumnStretch(idx, 1)
         engine_lay.addLayout(engine_grid)
+        device_row = QHBoxLayout()
+        device_row.setSpacing(8)
+        device_lbl = QLabel("设备模式")
+        device_lbl.setObjectName("FieldLabel")
+        self.device_combo = QComboBox()
+        self.device_combo.addItem("桌面端（电脑浏览器）", "desktop")
+        self.device_combo.addItem("移动端（手机浏览器）", "mobile")
+        self.device_combo.setToolTip(
+            "移动端模拟 Pixel 7 手机：Android Chrome UA、手机视口与触控，"
+            "各引擎使用手机版结果页；与桌面端浏览器配置隔离。"
+        )
+        init_device = str(defaults.get("device") or "desktop").strip().lower()
+        self.device_combo.setCurrentIndex(1 if init_device == "mobile" else 0)
+        device_lbl.setBuddy(self.device_combo)
+        device_row.addWidget(device_lbl)
+        device_row.addWidget(self.device_combo, 1)
+        engine_lay.addLayout(device_row)
         left_col.addWidget(engine_card)
 
         range_card, range_lay = self._section("查询范围", "每个关键词最多翻到设定页数；模拟人工会先访问预热页再搜索。")
         form = QGridLayout()
         form.setHorizontalSpacing(10)
-        form.setVerticalSpacing(10)
+        form.setVerticalSpacing(7)
         form.setColumnMinimumWidth(0, 76)
         form.setColumnMinimumWidth(2, 76)
 
@@ -860,6 +876,7 @@ class QueryConfigDialog(QDialog):
             "last_good_proxies": dict(self._last_good),
             "pages": self.pages_spin.value(),
             "headless": self.headless.isChecked(),
+            "device": self.device_combo.currentData() or "desktop",
             "stop_on_hit": self.stop_on_hit.isChecked(),
             "organic_only": self.organic_only.isChecked(),
             "lock_target_url": self.lock_target.isChecked(),

@@ -53,6 +53,7 @@ class JobConfig:
     delay_min: float = 2.0
     delay_max: float = 4.0
     output_dir: str = ""
+    device: str = "desktop"          # desktop=电脑浏览器 / mobile=移动端模拟（手机 UA、视口、触控）
 
     @staticmethod
     def from_dict(d: dict[str, Any]) -> "JobConfig":
@@ -106,6 +107,8 @@ class JobConfig:
             cfg.warmup_urls = [str(u).strip() for u in raw_warm
                                if str(u).strip().startswith("http")]
         cfg.output_dir = str(d.get("output_dir") or "")
+        raw_device = str(d.get("device") or "desktop").strip().lower()
+        cfg.device = "mobile" if raw_device == "mobile" else "desktop"
         return cfg
 
     def enabled_engines(self) -> list[str]:

@@ -59,8 +59,11 @@ def headline(payload: dict[str, Any]) -> str:
     """一句话结论，对话框和 Word 都用它。"""
     stats = payload["stats"]
     sev = payload["severity"]
-    text = (f"本轮抓取 {stats.get('urls', 0)} 个 URL，命中 {stats.get('issues', 0)} 条问题，"
-            f"其中高风险 {sev['high']} 条、中 {sev['mid']} 条、低 {sev['low']} 条")
+    totals = payload.get("totals") or {}
+    priority_kinds = int(totals.get("high", 0)) + int(totals.get("mid", 0))
+    text = (f"本轮抓取 {stats.get('urls', 0)} 个 URL，命中 {stats.get('issues', 0)} 条问题；"
+            f"优先处理高/中危 {priority_kinds} 类（高 {sev['high']} 条 / 中 {sev['mid']} 条），"
+            f"低优先级 {sev['low']} 条建议后续排期")
     compare = payload.get("compare")
     if compare:
         t = compare["totals"]

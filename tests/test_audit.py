@@ -2112,6 +2112,23 @@ class FixQueueTest(unittest.TestCase):
         self.assertEqual((totals["kinds"], totals["issues"], totals["score"]), (3, 11, 22))
         self.assertEqual((totals["high"], totals["mid"], totals["low"]), (1, 1, 1))
 
+    def test_severity_beats_page_count(self) -> None:
+        """高危只影响 1 页，也要排在影响 100 页的低危项前面。"""
+        from core.audit import fixqueue
+
+        store, run = self._store()
+        urls = self._pages(store, run, 100)
+        store.add_issue(run, urls[0], "标题缺失", "高", "缺 title")
+        store.add_issue(run, urls[0], "图片缺少 alt", "中")
+        for u in urls:
+            store.add_issue(run, u, "缺少 CSP 头", "低")
+        store.flush(force=True)
+
+        rows = fixqueue.build(store, run)["rows"]
+        self.assertEqual([r["kind"] for r in rows], ["标题缺失", "图片缺少 alt", "缺少 CSP 头"])
+        self.assertEqual([r["rank"] for r in rows], [1, 2, 3])
+        self.assertGreater(rows[2]["score"], rows[0]["score"])
+
     def test_samples_capped_at_three(self) -> None:
         from core.audit import fixqueue
 

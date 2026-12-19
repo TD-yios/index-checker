@@ -107,21 +107,34 @@ def decode_wrapped_url(url: str, engine: str) -> str:
                 return base64.urlsafe_b64decode(u + pad).decode("utf-8", "replace")
             except Exception:
                 return url
-    if engine == "toutiao" and "toutiao.com" in host and "/search/jump" in parsed.path:
-        # 头条的跳转链接可能套两层 /search/jump?url=...，逐层拆到真实站点。
+    if engine == "toutiao" and "toutiao.com" in host:
+        # 头条的跳转链接可能套 /search/jump?url=... 和 zlink.toutiao.com?...&h5_url=...，
+        # 逐层拆到真实站点；手机的 zlink 包装不拆开会导致真实 URL 无法参与命中判定。
         current = url
-        for _ in range(3):
+        for _ in range(5):
             try:
                 p = urllib.parse.urlparse(current)
                 q = urllib.parse.parse_qs(p.query)
             except Exception:
                 break
-            if "toutiao.com" not in (p.hostname or "").lower() or "/search/jump" not in p.path:
+            ph = (p.hostname or "").lower()
+            if "toutiao.com" not in ph:
                 break
-            inner = (q.get("url") or [""])[0]
-            if not inner or inner == current:
+            nxt = ""
+            if "/search/jump" in p.path:
+                nxt = (q.get("url") or [""])[0]
+            elif "zlink.toutiao.com" in ph:
+                nxt = (q.get("h5_url") or q.get("url") or [""])[0]
+            if not nxt or nxt == current:
                 break
-            current = inner
+            if "://" not in nxt:
+                try:
+                    nxt = urllib.parse.unquote(nxt)
+                except Exception:
+                    pass
+            if "://" not in nxt:
+                break
+            current = nxt
         return current
     return url
 
@@ -357,6 +370,240 @@ TOUTIAO_JS = r"""
 """
 
 
+
+BAIDU_MOBILE_JS = r"""
+() => {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const abs = (u) => { try { return new URL(u, location.href).href; } catch (e) { return u || ''; } };
+  const out = [];
+  let seq = 0;
+  const nextId = () => { seq += 1; return 'ic-' + seq; };
+  const parseJson = (raw) => { try { return JSON.parse(raw || ''); } catch (e) { return null; } };
+  const decodeMaybe = (u) => {
+    let v = String(u || '');
+    for (let i = 0; i < 2; i++) {
+      if (!v.includes('%')) break;
+      try { v = decodeURIComponent(v); } catch (e) { break; }
+    }
+    return v;
+  };
+  const pickUrl = (el) => {
+    if (!el || !el.getAttribute) return '';
+    for (const name of ['rl-link-data-url', 'data-url', 'data-landurl']) {
+      const v = el.getAttribute(name);
+      if (v && /^https?:\/\//i.test(v)) return v;
+    }
+    const ivk = parseJson(el.getAttribute('rl-link-data-ivk'));
+    if (ivk) {
+      const u = (ivk.control && ivk.control.dataUrl) || ivk.dataUrl || '';
+      if (u && /^https?:\/\//i.test(u)) return u;
+    }
+    const ci = parseJson(el.getAttribute('data-click-info'));
+    if (ci) {
+      let ex = ci.extra;
+      if (typeof ex === 'string') ex = parseJson(ex);
+      let u = ex && (ex.url || ex.murl || ex.target_url);
+      if (u) {
+        u = decodeMaybe(u);
+        if (/^https?:\/\//i.test(u)) return u;
+      }
+    }
+    return '';
+  };
+  const articles = Array.from(document.querySelectorAll('article'));
+  articles.forEach((el) => {
+    if (el.parentElement && el.parentElement.closest('article')) return;
+    const h3 = el.querySelector('h3');
+    if (!h3) return;
+    const cls = String(el.className || '');
+    if (/cosc-card-zk|c-zk-container|card-custom|main-hotbrand|head-hide|rich-media-top|ai-answer|card_zk/i.test(cls)) return;
+    const text = clean(el.innerText || el.textContent || '');
+    if (!text || text.length < 8) return;
+    if (/^(大家还在搜|相关搜索|热门搜索|百度热搜|品牌热搜)/.test(text)) return;
+    const titleNode = h3.querySelector('.tts-b-hl') || h3;
+    let title = '';
+    if (titleNode) {
+      const clone = titleNode.cloneNode(true);
+      clone.querySelectorAll('.cos-tag, .cos-icon, .c-icon, [class*="tag"]').forEach((n) => n.remove());
+      title = clean(clone.textContent || '');
+    }
+    if (!title) title = clean(h3.textContent || '');
+    if (!title) return;
+    let real = pickUrl(el);
+    if (!real) {
+      const nodes = Array.from(el.querySelectorAll('[rl-link-data-url], [rl-link-data-ivk], [data-click-info], [data-url]')).slice(0, 8);
+      for (const node of nodes) { real = pickUrl(node); if (real) break; }
+    }
+    const links = Array.from(el.querySelectorAll('a')).map((a) => abs(a.getAttribute('href') || a.href)).filter(Boolean);
+    if (!real) {
+      const direct = links.find((u) => !/baidu\.com\/(from=|link|s\?)/i.test(u) && !/wappass\.baidu\.com/i.test(u));
+      if (direct) real = direct;
+    }
+    if (!real) return;
+    const sourceNode = el.querySelector('.cosc-source, .c-showurl, [class*="source-text"], [class*="source-content"]');
+    let display = sourceNode ? clean(sourceNode.innerText || sourceNode.textContent || '') : '';
+    let host = '';
+    try { host = new URL(real).hostname.replace(/^www\./i, ''); } catch (e) {}
+    if (host) {
+      if (!display) display = host;
+      else if (!display.toLowerCase().includes(host.toLowerCase())) display = host + ' · ' + display;
+    } else if (!display) {
+      display = real;
+    }
+    const hitId = nextId();
+    el.setAttribute('data-ic-hit', hitId);
+    const knownAd = /推广|广告|商业广告/.test(String(text.slice(0, 40) + ' ' + cls));
+    // 手机百度把视频、股票/小程序等垂直卡片也做成带 h3 的 article，不能混进自然排名。
+    const knownCard = /^https?:\/\/(?:[^/]+\.)?smartapps\.baidu\.com(?:\/|$)/i.test(real)
+      || real.toLowerCase().includes('baidu.com/video/page')
+      || /^https?:\/\/[^/]*baidu\.com\/sf\//i.test(real);
+    out.push({
+      kind: knownAd ? 'ad' : (knownCard ? 'card' : 'organic'),
+      hit_id: hitId, title: title.slice(0, 180), href: real,
+      mu: real, display: display.slice(0, 100),
+      snippet: text.slice(0, 260), links: links.slice(0, 20),
+    });
+  });
+  return out;
+}
+"""
+
+GOOGLE_MOBILE_JS = r"""
+() => {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const out = [];
+  let seq = 0;
+  const nextId = () => { seq += 1; return 'ic-' + seq; };
+  const seenCards = new Set();
+  const anchors = Array.from(document.querySelectorAll('#rso a.UBFage, #search a.UBFage'));
+  anchors.forEach((a) => {
+    const href = a.href || '';
+    if (!href || !/^https?:/i.test(href)) return;
+    const card = a.closest('div.MjjYud, div.g') || a;
+    if (seenCards.has(card)) return;
+    seenCards.add(card);
+    const heading = a.querySelector('[role="heading"], h2, h3');
+    let title = clean(heading ? (heading.innerText || heading.textContent) : '');
+    if (!title) {
+      const lines = (a.innerText || '').split(/\n+/).map(clean).filter(Boolean);
+      title = lines[1] || lines[0] || '';
+    }
+    if (!title) return;
+    const fullText = clean(a.innerText || a.textContent || '');
+    let display = '';
+    const headIdx = fullText.indexOf(title);
+    if (headIdx > 0) display = fullText.slice(0, headIdx).trim();
+    if (!display) {
+      const citeNode = a.querySelector('cite, [class*="cite"], [class*="url"], .GkAmnd, .nC62wb');
+      display = clean(citeNode ? (citeNode.innerText || citeNode.textContent) : '');
+    }
+    if (display.length > 120) display = display.slice(0, 120);
+    let snippet = fullText;
+    if (headIdx >= 0) snippet = fullText.slice(headIdx + title.length).trim();
+    const cardText = clean(card.innerText || card.textContent || '');
+    const isAd = /(^|\s)(赞助|广告|Sponsored)(\s|$)/.test(cardText.slice(0, 80))
+      || !!card.querySelector('[data-text-ad]');
+    const hitId = nextId();
+    card.setAttribute('data-ic-hit', hitId);
+    out.push({
+      kind: isAd ? 'ad' : 'organic',
+      hit_id: hitId, title: title.slice(0, 180), href: href,
+      mu: '', display: display.slice(0, 120), snippet: snippet.slice(0, 300), links: [href],
+    });
+  });
+  return out;
+}
+"""
+
+TOUTIAO_MOBILE_JS = r"""
+() => {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const abs = (u) => { try { return new URL(u, location.href).href; } catch (e) { return u || ''; } };
+  const decodeMaybe = (s) => {
+    let v = String(s || '');
+    for (let i = 0; i < 2; i++) {
+      if (!v.includes('%')) break;
+      try { v = decodeURIComponent(v); } catch (e) { break; }
+    }
+    return v;
+  };
+  const unwrap = (u) => {
+    let cur = abs(u);
+    for (let i = 0; i < 5; i++) {
+      let p;
+      try { p = new URL(cur); } catch (e) { break; }
+      const host = (p.hostname || '').toLowerCase();
+      if (!host.includes('toutiao.com')) break;
+      let nxt = '';
+      if (p.pathname.includes('/search/jump')) {
+        nxt = p.searchParams.get('url') || '';
+      } else if (host.includes('zlink.toutiao.com')) {
+        nxt = p.searchParams.get('h5_url') || p.searchParams.get('url') || '';
+      }
+      if (!nxt) break;
+      nxt = decodeMaybe(nxt);
+      if (!/^https?:\/\//i.test(nxt) || nxt === cur) break;
+      cur = nxt;
+    }
+    return cur;
+  };
+  const hostOf = (u) => {
+    try { return new URL(u).hostname.replace(/^www\./i, '').toLowerCase(); } catch (e) { return ''; }
+  };
+  const out = [];
+  let seq = 0;
+  const cards = Array.from(document.querySelectorAll('.result-content'));
+  cards.forEach((container) => {
+    const card = container.querySelector('[class*="natural-card"]')
+      || (String(container.className || '').includes('natural-card') ? container : null);
+    if (!card) return;
+    const direct = card.closest('.result-content') ? card : container;
+    const titleNode = direct.querySelector('a.l-card-title, a.l-header, [class*="l-card-title"], h3 a, h3');
+    let title = clean(titleNode ? (titleNode.innerText || titleNode.textContent || '') : '');
+    if (!title) {
+      const lines = (direct.innerText || '').split(/\n+/).map(clean).filter(Boolean);
+      title = lines[0] || '';
+    }
+    if (!title) return;
+    const linkNode = (titleNode && titleNode.closest('a[href]'))
+      || direct.querySelector('a.l-card-title[href], a.l-header[href], a[href*="/search/jump"]')
+      || direct.querySelector('a[href]');
+    if (!linkNode) return;
+    const rawHref = abs(linkNode.getAttribute('href') || linkNode.href || '');
+    if (!/^https?:/i.test(rawHref)) return;
+    const real = unwrap(rawHref);
+    const sourceNode = direct.querySelector('.l-source, [class*="l-source"]');
+    const source = clean(sourceNode ? (sourceNode.innerText || sourceNode.textContent || '') : '');
+    const host = hostOf(real);
+    let display = host;
+    if (source) {
+      display = host && !source.toLowerCase().includes(host) ? (source + ' · ' + host) : source;
+    }
+    const paraNode = direct.querySelector('.l-paragraph, [class*="l-paragraph"]');
+    let snippet = clean(paraNode ? (paraNode.innerText || paraNode.textContent || '') : '');
+    if (!snippet) snippet = clean(direct.innerText || direct.textContent || '');
+    const links = Array.from(direct.querySelectorAll('a[href]'))
+      .map((a) => abs(a.getAttribute('href') || a.href || '')).filter(Boolean).slice(0, 20);
+    if (rawHref && !links.includes(rawHref)) links.unshift(rawHref);
+    if (real && !links.includes(real)) links.unshift(real);
+    const fullText = clean(direct.innerText || direct.textContent || '');
+    const cls = String(direct.className || '');
+    const isAd = /(^|\s)(广告|商业推广|赞助)(\s|$)/.test(fullText.slice(0, 60))
+      || /(^|[\s_-])ad([\s_-]|$)/i.test(cls);
+    const hitId = 'ic-' + (++seq);
+    direct.setAttribute('data-ic-hit', hitId);
+    out.push({
+      kind: isAd ? 'ad' : 'organic',
+      hit_id: hitId, title: title.slice(0, 180), href: real || rawHref,
+      mu: real || '', display: display.slice(0, 120),
+      snippet: snippet.slice(0, 280), links: links,
+    });
+  });
+  return out;
+}
+"""
+
+
 RELATED_LABELS = ("相关搜索", "大家还在搜", "相關搜尋", "Related searches",
                   "用户还搜索了", "用戶還搜尋了", "用户还在搜", "用戶還在搜")
 
@@ -435,9 +682,10 @@ RELATED_JS = r"""
       if (!parent || parent === document.body) break;
       const r = parent.getBoundingClientRect();
       const textLen = clean(parent.innerText || '').length;
-      if (r.width < 200 || r.height < 60 || r.height > 800
-          || r.width > window.innerWidth * 0.98 || textLen > 2000) break;
+      if (r.width < 200 || r.height > 800
+          || r.width > window.innerWidth * 1.02 || textLen > 2000) break;
       box = parent;
+      if (r.height < 60) continue;
       if (box.querySelectorAll('a').length >= 3 && r.height >= 80) { candidate = box; break; }
     }
     if (!candidate) continue;
@@ -468,12 +716,47 @@ class BaseEngine:
     suggest_items: tuple[str, ...] = ()       # 下拉词条目
     human_typing = True           # 首页搜索框能否直接输入（头条首页会跳到资讯站，改为直接开结果页）
     search_url_tokens: tuple[str, ...] = ()   # 结果页 URL 特征，用来确认“确实进了结果页”
+    # 零结果页没有结果容器，等选择器会白等满超时；这些文案出现即视为页面已经出结果
+    empty_markers: tuple[str, ...] = ()
+    # 移动端模式（视口/UA/触控由 BrowserSession 模拟）专用配置
+    mobile_wait_selector = ""
+    mobile_home_url = ""
+    mobile_search_inputs: tuple[str, ...] = ()
+    mobile_suggest_selectors: tuple[str, ...] = ()
+    mobile_suggest_items: tuple[str, ...] = ()
+    mobile_search_url_tokens: tuple[str, ...] = ()
+    mobile_empty_markers: tuple[str, ...] = ()
+    mobile_build_url: bool = False   # 为 True 时移动端 URL 单独构造
+    mobile_paginate_click: bool = False  # 为 True 时移动端翻页要使用页面生成的下页链接
+    captcha_selectors: tuple[str, ...] = ()   # 可见时视为安全验证/验证码拦截
 
-    def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
+    def build_url(self, keyword: str, page: int, per_page: int = 10,
+                  mobile: bool = False) -> str:
         raise NotImplementedError
 
-    def extract_js(self) -> str:
+    def extract_js(self, mobile: bool = False) -> str:
         raise NotImplementedError
+
+    def wait_selector_for(self, mobile: bool = False) -> str:
+        return (self.mobile_wait_selector or self.wait_selector) if mobile else self.wait_selector
+
+    def home_url_for(self, mobile: bool = False) -> str:
+        return (self.mobile_home_url or self.home_url) if mobile else self.home_url
+
+    def search_inputs_for(self, mobile: bool = False) -> tuple[str, ...]:
+        return (self.mobile_search_inputs or self.search_inputs) if mobile else self.search_inputs
+
+    def suggest_selectors_for(self, mobile: bool = False) -> tuple[str, ...]:
+        return (self.mobile_suggest_selectors or self.suggest_selectors) if mobile else self.suggest_selectors
+
+    def suggest_items_for(self, mobile: bool = False) -> tuple[str, ...]:
+        return (self.mobile_suggest_items or self.suggest_items) if mobile else self.suggest_items
+
+    def search_url_tokens_for(self, mobile: bool = False) -> tuple[str, ...]:
+        return (self.mobile_search_url_tokens or self.search_url_tokens) if mobile else self.search_url_tokens
+
+    def empty_markers_for(self, mobile: bool = False) -> tuple[str, ...]:
+        return (self.mobile_empty_markers or self.empty_markers) if mobile else self.empty_markers
 
     def blocked_reason(self, url: str, body_text: str) -> str:
         return ""
@@ -526,14 +809,24 @@ class BaiduEngine(BaseEngine):
     suggest_selectors = (".ai-bdsug", ".bdsug")
     suggest_items = (".bdsug-item",)
     search_url_tokens = ("/s?",)
+    empty_markers = ("未找到相关结果", "抱歉，未找到", "很抱歉，没有找到")
+    mobile_wait_selector = "article.cosc-card, article.c-container, #content_left"
+    mobile_paginate_click = True
+    mobile_search_inputs = ("#kw", "input[name=\"wd\"]", "input[type=\"search\"]", "#chat-textarea")
+    mobile_suggest_selectors = (".suggest-div", ".suggest-panel", ".suggest-content")
+    mobile_suggest_items = (".sug", ".sug button")
+    mobile_empty_markers = ("未找到相关结果", "抱歉，未找到", "很抱歉，没有找到",
+                            "没有找到相关", "未找到与", "暂无相关结果")
+    captcha_selectors = (".bcap-slider, #bcap-wrapper, iframe[src*=\"captcha\"]",)
 
-    def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
+    def build_url(self, keyword: str, page: int, per_page: int = 10,
+                  mobile: bool = False) -> str:
         q = urllib.parse.quote(keyword)
         pn = (page - 1) * per_page
         return f"https://www.baidu.com/s?wd={q}&ie=utf-8&rn={per_page}&pn={pn}"
 
-    def extract_js(self) -> str:
-        return BAIDU_JS
+    def extract_js(self, mobile: bool = False) -> str:
+        return BAIDU_MOBILE_JS if mobile else BAIDU_JS
 
     def blocked_reason(self, url: str, body_text: str) -> str:
         low = (url or "").lower()
@@ -553,13 +846,21 @@ class BingEngine(BaseEngine):
     suggest_selectors = ("#sa_ul", "#sw_as", ".sa_as")
     suggest_items = ("#sa_ul li", "li")
     search_url_tokens = ("/search?",)
+    mobile_search_inputs = ("#sb_form_q", "input[name=\"q\"]")
+    mobile_build_url = True
+    mobile_empty_markers = ("未找到相关结果", "没有与此相关的结果",
+                            "找不到与以下搜索词相关的结果", "没有找到与此相关的结果")
 
-    def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
+    def build_url(self, keyword: str, page: int, per_page: int = 10,
+                  mobile: bool = False) -> str:
         q = urllib.parse.quote(keyword)
         first = (page - 1) * per_page + 1
+        if mobile:
+            # 移动端不要带 count/setlang，完整参数偶发返回错乱结果；first 负责翻页。
+            return f"https://cn.bing.com/search?q={q}&first={first}&mkt=zh-CN"
         return f"https://cn.bing.com/search?q={q}&first={first}&count={per_page}&mkt=zh-CN&setlang=zh-Hans"
 
-    def extract_js(self) -> str:
+    def extract_js(self, mobile: bool = False) -> str:
         return BING_JS
 
     def blocked_reason(self, url: str, body_text: str) -> str:
@@ -580,14 +881,17 @@ class GoogleEngine(BaseEngine):
     suggest_selectors = ("ul[role=\"listbox\"]",)
     suggest_items = ("[role=\"option\"]",)
     search_url_tokens = ("/search?",)
+    mobile_search_inputs = ("textarea[name=\"q\"]", "input[name=\"q\"]")
+    mobile_empty_markers = ("没有找到与", "找不到和您查询的", "未能找到与", "No results found")
 
-    def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
+    def build_url(self, keyword: str, page: int, per_page: int = 10,
+                  mobile: bool = False) -> str:
         q = urllib.parse.quote(keyword)
         start = (page - 1) * per_page
         return f"https://www.google.com/search?q={q}&start={start}&num={per_page}&hl=zh-CN"
 
-    def extract_js(self) -> str:
-        return GOOGLE_JS
+    def extract_js(self, mobile: bool = False) -> str:
+        return GOOGLE_MOBILE_JS if mobile else GOOGLE_JS
 
     def blocked_reason(self, url: str, body_text: str) -> str:
         low = (url or "").lower()
@@ -610,9 +914,30 @@ class ToutiaoEngine(BaseEngine):
     suggest_items = ("div[class*=\"item_\"] span", "span[class*=\"text-underline-hover\"]")
     search_url_tokens = ("/search?",)
     human_typing = False   # so.toutiao.com 会跳到 www.toutiao.com 资讯首页，搜索框不落到搜索结果
+    mobile_wait_selector = ".result-content"
+    mobile_home_url = "https://m.toutiao.com/"
+    mobile_search_inputs = ("input[name=\"keyword\"]", "input[type=\"search\"]",
+                            "input[placeholder*=\"搜索\"]")
+    mobile_suggest_selectors = ('div[class*="middle-panel_"]', 'div[class*="container_"]')
+    mobile_suggest_items = ('[class*="associate-item_"]',)
+    mobile_empty_markers = ("未找到相关结果", "没有找到相关结果", "暂无相关结果",
+                            "抱歉，未找到", "没有找到与")
+    mobile_build_url = True
+    mobile_paginate_click = True
+    captcha_selectors = ("iframe[src*=\"verifycenter/captcha\"], iframe[src*=\"captcha\"]",)
 
-    def build_url(self, keyword: str, page: int, per_page: int = 10) -> str:
+    def build_url(self, keyword: str, page: int, per_page: int = 10,
+                  mobile: bool = False) -> str:
         q = urllib.parse.quote(keyword)
+        if mobile:
+            # 手机版头条用 wap 版搜索页；首次可能触发滑块验证，走既有手动验证流程。
+            base = f"https://so.toutiao.com/search?keyword={q}&dvpf=wap"
+            if page <= 1:
+                return base
+            # 手机版翻页依赖页面生成链接（带 search_id），navigate_search 会点击分页入口；
+            # 这里的参数只作日志/兜底展示。
+            off = (page - 1) * per_page
+            return f"{base}&offset={off}&start_index={off}"
         if page <= 1:
             return f"https://so.toutiao.com/search?keyword={q}&dvpf=pc"
         # 头条翻页依赖首屏生成的 search_id，不能只靠参数直连；
@@ -621,8 +946,8 @@ class ToutiaoEngine(BaseEngine):
                 f"&pd=synthesis&source=pagination&action_type=pagination"
                 f"&page_num={page - 1}")
 
-    def extract_js(self) -> str:
-        return TOUTIAO_JS
+    def extract_js(self, mobile: bool = False) -> str:
+        return TOUTIAO_MOBILE_JS if mobile else TOUTIAO_JS
 
     def blocked_reason(self, url: str, body_text: str) -> str:
         low = (url or "").lower()

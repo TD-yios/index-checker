@@ -8,19 +8,18 @@ from __future__ import annotations
 import json
 import math
 import random
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
 from dataclasses import fields as dc_fields
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, QThread, QUrl, Signal
+from PySide6.QtCore import QPointF, QRectF, QSettings, QStandardPaths, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGridLayout,
     QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
+    QMenu, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
     QSpinBox, QTabWidget, QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -64,6 +63,22 @@ SEV_COLOR = {"高": DANGER, "中": WARNING, "低": TEXT_MUTED}
 ACCENT = "#EA5A0B"
 
 
+def _site_host(site: str) -> str:
+    """把起始 URL 压成适合放进文件名的 host。"""
+    raw = str(site or "").strip()
+    if not raw:
+        return "site"
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        host = urlsplit(raw).netloc or urlsplit(raw).path
+    except Exception:
+        host = raw
+    host = host.split("/")[0].split("@")[-1].split(":")[0] or "site"
+    safe = "".join(ch if (ch.isalnum() or ch in ".-_") else "_" for ch in host)
+    return safe.strip("._") or "site"
+
+
 class AuditWorker(QThread):
     event = Signal(dict)
     done = Signal(int, dict)
@@ -97,20 +112,47 @@ class AuditWorker(QThread):
 
 
 class AuditSettingsDialog(QDialog):
+    """整站审计设置：常用项放第一页，渲染/网络和登录/报告分页收纳，支持一键预设。"""
+
     def __init__(self, values: dict, parent=None):
         super().__init__(parent)
         self.setWindowTitle("整站审计设置")
-        self.setMinimumWidth(420)
+        self.setMinimumSize(720, 620)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(12)
-        form = QFormLayout()
-        form.setSpacing(10)
+
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        tip = QLabel("不知道改什么就保持默认。预设只填充下面的输入框，点「保存」后才生效。")
+        tip.setObjectName("Muted")
+        tip.setWordWrap(True)
+        head.addWidget(tip, 1)
+        for label, key, tip_text in [
+            ("快速体检", "quick", "最多 500 页、深度 5、6 并发；适合先快速看站点大致健康度"),
+            ("标准整站", "standard", "最多 3000 页、深度 8、8 并发；默认推荐"),
+            ("深度渲染", "deep", "开启 JS 渲染、axe 无障碍与图片体积探测；更全但更慢"),
+        ]:
+            btn = ghost_button(label)
+            btn.setToolTip(tip_text)
+            btn.clicked.connect(lambda _=False, k=key: self._apply_preset(k))
+            head.addWidget(btn)
+        lay.addLayout(head)
+
+        self.tabs = QTabWidget()
+
+        # ---------- 第 1 页：抓取范围 ----------
+        tab_basic = QWidget()
+        form_basic = QFormLayout(tab_basic)
+        form_basic.setContentsMargins(16, 14, 16, 14)
+        form_basic.setSpacing(10)
+        form_basic.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
 
         self.max_urls = QSpinBox()
         self.max_urls.setRange(10, 500000)
         self.max_urls.setSingleStep(500)
         self.max_urls.setValue(int(values.get("max_urls", 3000)))
+        self.max_urls.setToolTip("整站最多抓取多少个 URL；到上限后会停止发现新链接")
 
         self.max_depth = QSpinBox()
         self.max_depth.setRange(1, 30)
@@ -119,9 +161,11 @@ class AuditSettingsDialog(QDialog):
         self.workers = QSpinBox()
         self.workers.setRange(1, 32)
         self.workers.setValue(int(values.get("workers", 8)))
+        self.workers.setToolTip("同时请求的页面数；遇到限流可降到 3-4")
 
         self.timeout = QSpinBox()
         self.timeout.setRange(5, 120)
+        self.timeout.setSuffix(" 秒")
         self.timeout.setValue(int(values.get("timeout", 20)))
 
         self.delay = QSpinBox()
@@ -129,41 +173,12 @@ class AuditSettingsDialog(QDialog):
         self.delay.setSuffix(" 秒")
         self.delay.setValue(int(values.get("delay", 0)))
 
-        self.robots = QCheckBox("遵守 robots.txt")
+        self.robots = QCheckBox("遵守 robots.txt（不抓被禁止的 URL）")
         self.robots.setChecked(bool(values.get("respect_robots", True)))
         self.subdomains = QCheckBox("包含子域名")
         self.subdomains.setChecked(bool(values.get("include_subdomains", False)))
         self.nofollow = QCheckBox("跟随 nofollow 链接")
         self.nofollow.setChecked(bool(values.get("follow_nofollow", False)))
-
-        self.cookie = QLineEdit(str(values.get("cookie", "")))
-        self.cookie.setPlaceholderText("可粘贴登录态 Cookie，用于抓内页")
-        self.ua = QLineEdit(str(values.get("user_agent", "")))
-        self.ua.setPlaceholderText("留空使用默认 Chrome UA")
-
-        # 登录认证：HTTP Basic 或表单登录，二选一，登录成功后自动注入 Cookie
-        self.auth_mode = QComboBox()
-        for label, key in [("不需要登录", "none"), ("HTTP Basic", "basic"), ("表单登录", "form")]:
-            self.auth_mode.addItem(label, key)
-        idx = self.auth_mode.findData(str(values.get("auth_mode", "none")))
-        self.auth_mode.setCurrentIndex(max(0, idx))
-        self.auth_user = QLineEdit(str(values.get("auth_user", "")))
-        self.auth_user.setPlaceholderText("登录用户名")
-        self.auth_pass = QLineEdit(str(values.get("auth_pass", "")))
-        self.auth_pass.setEchoMode(QLineEdit.Password)
-        self.auth_pass.setPlaceholderText("登录密码（只存本机设置）")
-        self.login_url = QLineEdit(str(values.get("login_url", "")))
-        self.login_url.setPlaceholderText("表单登录页地址，例如 https://site.com/login")
-        self.login_fields = QLineEdit(
-            f'{values.get("login_user_field", "username")} / {values.get("login_pass_field", "password")}')
-        self.login_fields.setPlaceholderText("用户名字段 / 密码字段，默认 username / password")
-        self.login_extra = QLineEdit(str(values.get("login_extra", "")))
-        self.login_extra.setPlaceholderText("额外表单字段，如 csrf_token=abc;submit=登录")
-
-        self.include = QLineEdit(str(values.get("include_regex", "")))
-        self.include.setPlaceholderText("只抓匹配的 URL（正则，分号分隔，留空=全部）")
-        self.exclude = QLineEdit(str(values.get("exclude_regex", "")))
-        self.exclude.setPlaceholderText("排除匹配的 URL（如 \\?utm_|/tag/|/search）")
 
         self.source = QComboBox()
         for label, key in [("普通抓取（跟随内链）", "spider"), ("网址列表文件", "list"),
@@ -185,6 +200,30 @@ class AuditSettingsDialog(QDialog):
         self.source.currentIndexChanged.connect(self._sync_source)
         self._sync_source()
 
+        for label, widget in [
+            ("起始方式", self.source), ("列表 / Sitemap", path_row),
+            ("最大 URL 数", self.max_urls), ("最大深度", self.max_depth),
+            ("并发线程", self.workers), ("单页超时", self.timeout),
+            ("请求间隔", self.delay),
+        ]:
+            form_basic.addRow(QLabel(label), widget)
+        opts = QWidget()
+        opt_lay = QVBoxLayout(opts)
+        opt_lay.setContentsMargins(0, 4, 0, 0)
+        opt_lay.setSpacing(6)
+        opt_lay.addWidget(self.robots)
+        opt_lay.addWidget(self.subdomains)
+        opt_lay.addWidget(self.nofollow)
+        form_basic.addRow(QLabel("抓取策略"), opts)
+        self.tabs.addTab(tab_basic, "① 抓取范围")
+
+        # ---------- 第 2 页：渲染与网络 ----------
+        tab_adv = QWidget()
+        form_adv = QFormLayout(tab_adv)
+        form_adv.setContentsMargins(16, 14, 16, 14)
+        form_adv.setSpacing(10)
+        form_adv.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
         self.render = QCheckBox("用内置 Chrome 渲染 JS 页面（单线程，速度慢一些）")
         self.render.setChecked(bool(values.get("render", False)))
         self.render_wait = QSpinBox()
@@ -196,12 +235,14 @@ class AuditSettingsDialog(QDialog):
         self.render_shots.setChecked(bool(values.get("render_shots", False)))
         self.render_axe = QCheckBox("渲染时跑 axe 无障碍检查（WCAG 规则，稍慢）")
         self.render_axe.setChecked(bool(values.get("render_axe", False)))
-        self.probe_images = QCheckBox("探测图片体积（每张图一次 HEAD，超过 100KB 报「图片体积过大」，较慢）")
+        self.probe_images = QCheckBox("探测图片体积（每张图一次 HEAD，较慢）")
         self.probe_images.setChecked(bool(values.get("probe_images", False)))
-
         self.custom_js = QLineEdit(str(values.get("custom_js", "")))
         self.custom_js.setPlaceholderText("渲染后执行的 JS 表达式，例如 document.title（需开启渲染）")
-
+        self.include = QLineEdit(str(values.get("include_regex", "")))
+        self.include.setPlaceholderText("只抓匹配的 URL（正则，分号分隔，留空=全部）")
+        self.exclude = QLineEdit(str(values.get("exclude_regex", "")))
+        self.exclude.setPlaceholderText("排除匹配的 URL（如 \\?utm_|/tag/|/search）")
         self.proxy = QLineEdit(str(values.get("proxy", "")))
         self.proxy.setPlaceholderText("如 http://127.0.0.1:7897，留空直连")
         self.insecure = QCheckBox("忽略证书错误（自签证书站点）")
@@ -210,35 +251,67 @@ class AuditSettingsDialog(QDialog):
         self.throttle.setRange(0, 5)
         self.throttle.setSuffix(" 次")
         self.throttle.setValue(int(values.get("throttle_retries", 2)))
+
+        for label, widget in [
+            ("渲染等待", self.render_wait), ("页面脚本", self.custom_js),
+            ("只抓这些 URL", self.include), ("排除这些 URL", self.exclude),
+            ("代理", self.proxy), ("限流重试", self.throttle),
+        ]:
+            form_adv.addRow(QLabel(label), widget)
+        checks = QWidget()
+        chk_lay = QVBoxLayout(checks)
+        chk_lay.setContentsMargins(0, 4, 0, 0)
+        chk_lay.setSpacing(6)
+        for box in (self.render, self.render_shots, self.render_axe, self.probe_images, self.insecure):
+            chk_lay.addWidget(box)
+        form_adv.addRow(QLabel("渲染与网络"), checks)
+        self.tabs.addTab(tab_adv, "② 渲染与网络")
+
+        # ---------- 第 3 页：登录与报告 ----------
+        tab_auth = QWidget()
+        form_auth = QFormLayout(tab_auth)
+        form_auth.setContentsMargins(16, 14, 16, 14)
+        form_auth.setSpacing(10)
+        form_auth.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+
+        self.auth_mode = QComboBox()
+        for label, key in [("不需要登录", "none"), ("HTTP Basic", "basic"), ("表单登录", "form")]:
+            self.auth_mode.addItem(label, key)
+        idx = self.auth_mode.findData(str(values.get("auth_mode", "none")))
+        self.auth_mode.setCurrentIndex(max(0, idx))
+        self.auth_mode.currentIndexChanged.connect(self._sync_auth)
+        self.auth_user = QLineEdit(str(values.get("auth_user", "")))
+        self.auth_user.setPlaceholderText("登录用户名")
+        self.auth_pass = QLineEdit(str(values.get("auth_pass", "")))
+        self.auth_pass.setEchoMode(QLineEdit.Password)
+        self.auth_pass.setPlaceholderText("登录密码（只存本机设置）")
+        self.login_url = QLineEdit(str(values.get("login_url", "")))
+        self.login_url.setPlaceholderText("表单登录页地址，例如 https://site.com/login")
+        self.login_fields = QLineEdit(
+            f'{values.get("login_user_field", "username")} / {values.get("login_pass_field", "password")}')
+        self.login_fields.setPlaceholderText("用户名字段 / 密码字段，默认 username / password")
+        self.login_extra = QLineEdit(str(values.get("login_extra", "")))
+        self.login_extra.setPlaceholderText("额外表单字段，如 csrf_token=abc;submit=登录")
+        self.cookie = QLineEdit(str(values.get("cookie", "")))
+        self.cookie.setPlaceholderText("可粘贴登录态 Cookie，用于抓内页")
+        self.ua = QLineEdit(str(values.get("user_agent", "")))
+        self.ua.setPlaceholderText("留空使用默认 Chrome UA")
         self.report_title = QLineEdit(str(values.get("report_title", "")))
         self.report_title.setPlaceholderText("报告封面主标题，留空用默认")
         self.report_client = QLineEdit(str(values.get("report_client", "")))
         self.report_client.setPlaceholderText("客户名 / 项目名，可留空")
 
         for label, widget in [
-            ("起始方式", self.source), ("列表 / Sitemap", path_row),
-            ("渲染等待", self.render_wait), ("页面脚本", self.custom_js),
-            ("最大 URL 数", self.max_urls), ("最大深度", self.max_depth),
-            ("并发线程", self.workers), ("单页超时", self.timeout),
-            ("请求间隔", self.delay), ("Cookie", self.cookie),
             ("认证方式", self.auth_mode), ("登录账号", self.auth_user),
             ("登录密码", self.auth_pass), ("登录地址", self.login_url),
             ("登录字段名", self.login_fields), ("额外字段", self.login_extra),
-            ("User-Agent", self.ua), ("只抓这些 URL", self.include),
-            ("排除这些 URL", self.exclude), ("代理", self.proxy),
-            ("限流重试", self.throttle), ("报告标题", self.report_title),
-            ("客户 / 项目", self.report_client),
+            ("Cookie", self.cookie), ("User-Agent", self.ua),
+            ("报告标题", self.report_title), ("客户 / 项目", self.report_client),
         ]:
-            form.addRow(QLabel(label), widget)
-        lay.addLayout(form)
-        lay.addWidget(self.render)
-        lay.addWidget(self.render_shots)
-        lay.addWidget(self.render_axe)
-        lay.addWidget(self.probe_images)
-        lay.addWidget(self.insecure)
-        lay.addWidget(self.robots)
-        lay.addWidget(self.subdomains)
-        lay.addWidget(self.nofollow)
+            form_auth.addRow(QLabel(label), widget)
+        self._sync_auth()
+        self.tabs.addTab(tab_auth, "③ 登录与报告")
+        lay.addWidget(self.tabs, 1)
 
         row = QHBoxLayout()
         row.addStretch(1)
@@ -250,6 +323,31 @@ class AuditSettingsDialog(QDialog):
         row.addWidget(ok)
         lay.addLayout(row)
 
+    def _apply_preset(self, key: str) -> None:
+        presets = {
+            "quick": {"max_urls": 500, "max_depth": 5, "workers": 6, "timeout": 15, "delay": 0,
+                      "render": False, "render_shots": False, "render_axe": False, "probe_images": False},
+            "standard": {"max_urls": 3000, "max_depth": 8, "workers": 8, "timeout": 20, "delay": 0,
+                         "render": False, "render_shots": False, "render_axe": False, "probe_images": False},
+            "deep": {"max_urls": 3000, "max_depth": 10, "workers": 6, "timeout": 30, "delay": 0,
+                     "render": True, "render_wait_ms": 1500, "render_axe": True, "probe_images": True},
+        }
+        vals = presets.get(key)
+        if not vals:
+            return
+        self.max_urls.setValue(int(vals["max_urls"]))
+        self.max_depth.setValue(int(vals["max_depth"]))
+        self.workers.setValue(int(vals["workers"]))
+        self.timeout.setValue(int(vals["timeout"]))
+        self.delay.setValue(int(vals["delay"]))
+        self.render.setChecked(bool(vals["render"]))
+        self.render_shots.setChecked(bool(vals.get("render_shots", False)))
+        self.render_axe.setChecked(bool(vals["render_axe"]))
+        self.probe_images.setChecked(bool(vals["probe_images"]))
+        if "render_wait_ms" in vals:
+            self.render_wait.setValue(int(vals["render_wait_ms"]))
+        self.tabs.setCurrentIndex(0)
+
     def _sync_source(self) -> None:
         mode = self.source.currentData()
         needs = mode in ("list", "sitemap")
@@ -258,6 +356,14 @@ class AuditSettingsDialog(QDialog):
         self.source_path.setPlaceholderText(
             "列表：txt/csv 一行一个网址" if mode == "list"
             else "Sitemap：https://site.com/sitemap.xml 或本地 xml")
+
+    def _sync_auth(self) -> None:
+        mode = self.auth_mode.currentData()
+        self.auth_user.setEnabled(mode != "none")
+        self.auth_pass.setEnabled(mode != "none")
+        form_mode = mode == "form"
+        for w in (self.login_url, self.login_fields, self.login_extra):
+            w.setEnabled(form_mode)
 
     def _pick_source(self) -> None:
         if self.source.currentData() == "list":
@@ -3818,12 +3924,14 @@ class AcceptanceDialog(QDialog):
         points = (self.payload.get("trend") or {}).get("points") or []
         if len(points) < 2:
             return None
-        target = Path(tempfile.gettempdir()) / f"ic_trend_{self.run_id}.png"
+        outdir = app_data_dir() / "audits" / ".cache"
+        outdir.mkdir(parents=True, exist_ok=True)
+        target = outdir / f"ic_trend_{self.run_id}.png"
         return trend_png(points, target)
 
     def export(self) -> None:
         run = self.payload.get("run") or {}
-        default = f"验收报告_{run.get('site', '').replace('://', '_').replace('/', '_')}.docx"
+        default = f"验收报告_{_site_host(str(run.get('site', '')))}.docx"
         path, _ = QFileDialog.getSaveFileName(self, "导出验收报告", default,
                                               "Word 文档 (*.docx)")
         if not path:
@@ -3837,7 +3945,7 @@ class AcceptanceDialog(QDialog):
 
     def export_pdf(self) -> None:
         run = self.payload.get("run") or {}
-        default = f"验收报告_{run.get('site', '').replace('://', '_').replace('/', '_')}.pdf"
+        default = f"验收报告_{_site_host(str(run.get('site', '')))}.pdf"
         path, _ = QFileDialog.getSaveFileName(self, "导出验收报告 PDF", default,
                                               "PDF 文件 (*.pdf)")
         if not path:
@@ -4603,6 +4711,8 @@ def trend_png(points: list[dict], path: str | Path,
 
 
 class AuditPage(QWidget):
+    """整站审计主页面：把「抓取 → 看优先修复 → 导出」做成一条主线。"""
+
     def __init__(self, main):
         super().__init__()
         self.main = main
@@ -4611,7 +4721,18 @@ class AuditPage(QWidget):
         self._runs: list[dict] = []
         self._kind = ""
         self._trend_kind = ""
+        self._stats: dict = {}
+        self._groups: list[dict] = []
+        self._fix_payload: dict = {"rows": [], "totals": {}}
+        self._fix_rows: list[dict] = []
         self._settings = QSettings("IndexChecker", "IndexChecker")
+        self._tool_actions_data: list = []
+        self._tool_actions_compare: list = []
+        self._export_actions: list = []
+        self._crawl_errors = 0
+        self._progress_total = 0
+        self._current_max_urls = 3000
+        self._current_render = False
         self.values = self._load_settings()
         self._build_ui()
         self.refresh()
@@ -4625,7 +4746,8 @@ class AuditPage(QWidget):
                 "auth_mode": "none", "auth_user": "", "auth_pass": "", "login_url": "",
                 "login_user_field": "username", "login_pass_field": "password", "login_extra": "",
                 "source": "spider", "source_path": "", "render": False,
-                "render_wait_ms": 1200, "render_shots": False, "render_axe": False, "custom_js": "",
+                "render_wait_ms": 1200, "render_shots": False, "render_axe": False,
+                "probe_images": False, "custom_js": "",
                 "include_regex": "", "exclude_regex": "", "proxy": "", "insecure": False,
                 "throttle_retries": 2, "report_title": "", "report_client": ""}
         if raw:
@@ -4645,6 +4767,18 @@ class AuditPage(QWidget):
     def _save_settings(self, values: dict) -> None:
         self.values = values
         self._settings.setValue("audit/settings", json.dumps(values, ensure_ascii=False))
+        if hasattr(self, "mode_combo"):
+            mode = str(values.get("source", "spider"))
+            if mode not in ("spider", "list", "sitemap"):
+                mode = "spider"
+            self.mode_combo.blockSignals(True)
+            idx = self.mode_combo.findData(mode)
+            self.mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
+            self.mode_combo.blockSignals(False)
+            if mode != "spider":
+                self.source_edit.setText(str(values.get("source_path", "") or ""))
+            self._sync_mode_ui()
+        self._update_config_hint()
 
     # ---------------- 界面 ----------------
     def _build_ui(self) -> None:
@@ -4652,181 +4786,132 @@ class AuditPage(QWidget):
         lay.setContentsMargins(*PAGE_MARGINS)
         lay.setSpacing(PAGE_GAP)
 
+        self._tool_actions_data = []
+        self._tool_actions_compare = []
+        self._export_actions = []
+        self._fix_rows = []
+        self._fix_payload = {"rows": [], "totals": {}}
+        self._stats = {}
+        self._groups = []
+
         self.accept_btn = ghost_button("验收报告")
-        self.accept_btn.setToolTip("本次结果 + 与上次的对比 + 待办 Top10，导出成可直接交付的 Word")
+        self.accept_btn.setToolTip("打开验收报告预览，可导出 Word / PDF")
         self.accept_btn.setEnabled(False)
         self.accept_btn.clicked.connect(self.open_acceptance)
-        self.export_btn = ghost_button("导出 Excel")
+
+        self.export_btn = ghost_button("导出 ▾")
         self.export_btn.setEnabled(False)
-        self.export_btn.clicked.connect(self.export)
-        self.csv_btn = ghost_button("导出 CSV")
-        self.csv_btn.setEnabled(False)
-        self.csv_btn.clicked.connect(self.export_csv)
-        self.extract_btn = ghost_button("抽取规则")
-        self.extract_btn.clicked.connect(self.open_extract_rules)
-        self.settings_btn = ghost_button("设置")
-        self.settings_btn.clicked.connect(self.open_settings)
-        self.start_btn = primary_button("开始抓取")
-        self.start_btn.clicked.connect(self.start)
+        export_menu = QMenu(self)
+        for text, slot in [
+            ("验收报告（Word / PDF）…", self.open_acceptance),
+            ("Excel 明细…", self.export),
+            ("CSV 文件包…", self.export_csv),
+            ("Sitemap XML…", self.export_sitemap),
+        ]:
+            act = export_menu.addAction(text)
+            act.triggered.connect(slot)
+            self._export_actions.append(act)
+        export_menu.addSeparator()
+        act = export_menu.addAction("打开导出目录")
+        act.triggered.connect(self.open_outdir)
+        self.export_btn.setMenu(export_menu)
+
+        self.tools_btn = ghost_button("更多工具 ▾")
+        tools_menu = QMenu(self)
+        self._build_tools_menu(tools_menu)
+        self.tools_btn.setMenu(tools_menu)
+
         head = make_page_head(
             "整站审计",
-            "抓自己的站或客户站，按 Screaming Frog 的口径出问题清单；结果单独存在 audit_ 表里，不动关键词库。",
+            "① 选择模式并填写目标开始抓取 → ② 先看「优先修复」清单 → ③ 导出验收报告。其余诊断收在「更多工具」。",
             "技术 SEO",
-            [self.accept_btn, self.export_btn, self.csv_btn, self.extract_btn,
-             self.settings_btn, self.start_btn],
+            [self.accept_btn, self.export_btn, self.tools_btn],
         )
         lay.addWidget(head)
 
-        # 工具条：对比历史 / 生成 Sitemap / 正则检索
-        bar = QWidget()
-        bh = QHBoxLayout(bar)
-        bh.setSpacing(6)
-        # 视图按钮一年多一年，收窄左右内边距，避免最后一个按钮被窗口边缘切掉文字
-        bar.setStyleSheet("QPushButton { padding-left: 6px; padding-right: 6px; }")
-        bh.setContentsMargins(0, 0, 0, 0)
-        bh.setSpacing(8)
-        self.compare_btn = ghost_button("对比抓取")
-        self.compare_btn.clicked.connect(self.open_compare)
-        self.sitemap_btn = ghost_button("生成 Sitemap")
-        self.sitemap_btn.clicked.connect(self.export_sitemap)
-        self.sitemap_btn.setEnabled(False)
-        self.regex_btn = ghost_button("检索")
-        self.regex_btn.clicked.connect(self.open_search)
-        self.regex_btn.setEnabled(False)
-        self.html_stats_btn = ghost_button("HTML 统计")
-        self.html_stats_btn.setToolTip("标签 / class / id 的出现页数与总次数，找冗余包裹和复用混乱")
-        self.html_stats_btn.clicked.connect(self.open_html_stats)
-        self.html_stats_btn.setEnabled(False)
-        self.structure_btn = ghost_button("站点结构")
-        self.structure_btn.clicked.connect(self.open_structure)
-        self.structure_btn.setEnabled(False)
-        self.segments_btn = ghost_button("分段")
-        self.segments_btn.setToolTip("按 URL 正则分组，看每个栏目/目录的规模与问题分布")
-        self.segments_btn.clicked.connect(self.open_segments)
-        self.segments_btn.setEnabled(False)
-        self.dashboard_btn = ghost_button("分布")
-        self.dashboard_btn.setToolTip("状态码 / 深度 / 问题类型 / 响应 / 体积分布图")
-        self.dashboard_btn.clicked.connect(self.open_dashboard)
-        self.dashboard_btn.setEnabled(False)
-        self.robots_btn = ghost_button("robots")
-        self.robots_btn.setToolTip("解析 robots.txt，按 Google 最长匹配口径看哪些 URL 被挡")
-        self.robots_btn.clicked.connect(self.open_robots)
-        self.robots_btn.setEnabled(False)
-        self.directives_btn = ghost_button("指令")
-        self.directives_btn.setToolTip("meta robots 与 X-Robots-Tag 合并后的指令集，标注不可索引原因")
-        self.directives_btn.clicked.connect(self.open_directives)
-        self.directives_btn.setEnabled(False)
-        self.hreflang_btn = ghost_button("hreflang")
-        self.hreflang_btn.setToolTip("把每页的语言声明摊成矩阵：回指、单向、断链、缺口一眼看全")
-        self.hreflang_btn.clicked.connect(self.open_hreflang)
-        self.hreflang_btn.setEnabled(False)
-        self.pagination_btn = ghost_button("分页")
-        self.pagination_btn.setToolTip("沿 rel=next 串链，看缺号、顺序回退、canonical 与状态")
-        self.pagination_btn.clicked.connect(self.open_pagination)
-        self.pagination_btn.setEnabled(False)
-        self.anchor_btn = ghost_button("锚文本")
-        self.anchor_btn.setToolTip("按目标页看内链锚文本分布：通用词占比、是否过度集中")
-        self.anchor_btn.clicked.connect(self.open_anchor)
-        self.anchor_btn.setEnabled(False)
-        self.fix_btn = ghost_button("修复队列")
-        self.fix_btn.setToolTip("按影响页数 × 严重度排序的待办清单，每条给一句最小动作")
-        self.fix_btn.clicked.connect(self.open_fixqueue)
-        self.fix_btn.setEnabled(False)
-        self.serp_btn = ghost_button("SERP 预览")
-        self.serp_btn.setToolTip("按像素上限截断后的 Google 结果卡片：直观看到标题/描述被切在哪")
-        self.serp_btn.clicked.connect(self.open_serp)
-        self.serp_btn.setEnabled(False)
-        self.text_suggest_btn = ghost_button("标题描述")
-        self.text_suggest_btn.setToolTip("标题/描述按像素阈值判定，给出截断位置与改写文案")
-        self.text_suggest_btn.clicked.connect(self.open_text_suggest)
-        self.text_suggest_btn.setEnabled(False)
-        self.sitemap_cov_btn = ghost_button("Sitemap 覆盖")
-        self.sitemap_cov_btn.setToolTip("Sitemap 声明的 URL 与实际抓取结果的双向差集")
-        self.sitemap_cov_btn.clicked.connect(self.open_sitemap_cov)
-        self.sitemap_cov_btn.setEnabled(False)
-        self.dup_btn = ghost_button("重复内容")
-        self.dup_btn.setToolTip("把完全相同 / 近似重复的页面聚成组，按组核查")
-        self.dup_btn.clicked.connect(self.open_dup_groups)
-        self.dup_btn.setEnabled(False)
-        self.psi_btn = ghost_button("PageSpeed")
-        self.psi_btn.setToolTip("调 PageSpeed Insights 取 Lighthouse 分数与 CrUX 实测指标")
-        self.psi_btn.clicked.connect(self.open_psi)
-        self.psi_btn.setEnabled(False)
+        # 第一步：输入网址 + 历史记录 + 当前配置
+        panel = QWidget()
+        panel.setObjectName("Panel")
+        panel.setAttribute(Qt.WA_StyledBackground, True)
+        pv = QVBoxLayout(panel)
+        pv.setContentsMargins(16, 12, 16, 12)
+        pv.setSpacing(10)
 
-        self.gsc_btn = ghost_button("GSC 收录")
-        self.gsc_btn.setToolTip("Search Console URL Inspection：收录状态、canonical、富媒体结果")
-        self.gsc_btn.clicked.connect(self.open_gsc)
-        self.gsc_btn.setEnabled(False)
-
-        self.gsc_sa_btn = ghost_button("GSC 流量")
-        self.gsc_sa_btn.setToolTip("Search Analytics：每页点击 / 曝光 / CTR / 平均排名")
-        self.gsc_sa_btn.clicked.connect(self.open_gsc_sa)
-        self.gsc_sa_btn.setEnabled(False)
-
-        self.metakw_btn = ghost_button("Meta 关键词")
-        self.metakw_btn.setToolTip("每页 meta keywords 的关键词个数、同组重复与全站词频")
-        self.metakw_btn.clicked.connect(self.open_metakw)
-        self.metakw_btn.setEnabled(False)
-
-        self.external_btn = ghost_button("外链")
-        self.external_btn.setToolTip("站外链接按目标 URL 聚合：链接数、来源页、nofollow、锚文本")
-        self.external_btn.clicked.connect(self.open_external)
-        self.external_btn.setEnabled(False)
-
-        self.linkrank_btn = ghost_button("内链权重")
-        self.linkrank_btn.setToolTip("用 PageRank 算每页的站内权重：被多少高权重页面链接")
-        self.linkrank_btn.clicked.connect(self.open_linkrank)
-        self.linkrank_btn.setEnabled(False)
-        self.graph_btn = ghost_button("站点图")
-        self.graph_btn.setToolTip("力导向站点图：节点=页面，边=内链，按问题着色")
-        self.graph_btn.clicked.connect(self.open_graph)
-        self.graph_btn.setEnabled(False)
-        self.resume_btn = ghost_button("继续未完成")
-        self.resume_btn.setToolTip("继续上次被中断/停止的抓取，已抓过的 URL 不会重抓")
-        self.resume_btn.clicked.connect(self.resume_last)
-        self.resume_btn.setEnabled(False)
-        bh.addWidget(self.compare_btn)
-        bh.addWidget(self.sitemap_btn)
-        bh.addWidget(self.regex_btn)
-        bh.addWidget(self.html_stats_btn)
-        bh.addWidget(self.structure_btn)
-        bh.addWidget(self.segments_btn)
-        bh.addWidget(self.dashboard_btn)
-        bh.addWidget(self.robots_btn)
-        bh.addWidget(self.directives_btn)
-        bh.addWidget(self.hreflang_btn)
-        bh.addWidget(self.pagination_btn)
-        bh.addWidget(self.anchor_btn)
-        bh.addWidget(self.fix_btn)
-        bh.addWidget(self.serp_btn)
-        bh.addWidget(self.text_suggest_btn)
-        bh.addWidget(self.sitemap_cov_btn)
-        bh.addWidget(self.dup_btn)
-        bh.addWidget(self.psi_btn)
-        bh.addWidget(self.metakw_btn)
-        bh.addWidget(self.external_btn)
-        bh.addWidget(self.linkrank_btn)
-        bh.addWidget(self.graph_btn)
-        bh.addWidget(self.resume_btn)
-        bh.addStretch(1)
-        lay.addWidget(bar)
-
-        # 起始地址行
-        row = QWidget()
-        row.setObjectName("Panel")
-        row.setAttribute(Qt.WA_StyledBackground, True)
-        h = QHBoxLayout(row)
-        h.setContentsMargins(16, 12, 16, 12)
-        h.setSpacing(10)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.step_label = QLabel("① 输入网址")
+        self.step_label.setFont(bold_font(10))
+        row.addWidget(self.step_label)
+        mode_label = QLabel("模式")
+        mode_label.setObjectName("FieldLabel")
+        row.addWidget(mode_label)
+        self.mode_combo = QComboBox()
+        for label, key, tip in [
+            ("整站抓取", "spider", "输入域名或网址，跟随内链抓整站"),
+            ("网址列表", "list", "读取 txt / csv 文件，一行一个网址"),
+            ("Sitemap", "sitemap", "填 sitemap.xml 地址，或选本地 xml / sitemapindex"),
+        ]:
+            self.mode_combo.addItem(label, key)
+            self.mode_combo.setItemData(self.mode_combo.count() - 1, tip, Qt.ToolTipRole)
+        self.mode_combo.setMinimumWidth(126)
+        self.mode_combo.setToolTip("整站抓取：填网址跟内链；网址列表：导入 txt / csv；Sitemap：填地址或选文件")
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        row.addWidget(self.mode_combo)
         self.site = QLineEdit(str(self._settings.value("audit/last_site", "")))
         self.site.setPlaceholderText("https://www.example.com  或直接填域名")
         self.site.returnPressed.connect(self.start)
-        h.addWidget(self.site, 1)
+        row.addWidget(self.site, 1)
+        self.source_edit = QLineEdit(str(self.values.get("source_path", "") or ""))
+        self.source_edit.returnPressed.connect(self.start)
+        self.source_edit.hide()
+        row.addWidget(self.source_edit, 1)
+        self.browse_btn = ghost_button("浏览")
+        self.browse_btn.setToolTip("选择本地网址列表文件（txt / csv）或 Sitemap 文件")
+        self.browse_btn.clicked.connect(self._pick_source)
+        self.browse_btn.hide()
+        row.addWidget(self.browse_btn)
+        self.start_btn = primary_button("开始审计")
+        self.start_btn.clicked.connect(self.start)
+        row.addWidget(self.start_btn)
+        self.stop_btn = ghost_button("停止")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self.stop)
+        row.addWidget(self.stop_btn)
+        self.resume_btn = ghost_button("继续未完成")
+        self.resume_btn.setToolTip("继续上次被中断/停止的抓取，已抓过的 URL 不会重抓")
+        self.resume_btn.clicked.connect(self.resume_last)
+        self.resume_btn.hide()
+        row.addWidget(self.resume_btn)
+        pv.addLayout(row)
+        init_mode = str(self.values.get("source", "spider"))
+        if init_mode not in ("spider", "list", "sitemap"):
+            init_mode = "spider"
+        self.mode_combo.blockSignals(True)
+        init_idx = self.mode_combo.findData(init_mode)
+        self.mode_combo.setCurrentIndex(init_idx if init_idx >= 0 else 0)
+        self.mode_combo.blockSignals(False)
+        self._sync_mode_ui()
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
+        hist_label = QLabel("历史记录")
+        hist_label.setObjectName("FieldLabel")
+        row2.addWidget(hist_label)
         self.history = QComboBox()
-        self.history.setMinimumWidth(240)
+        self.history.setMinimumWidth(320)
+        self.history.setMaximumWidth(520)
         self.history.currentIndexChanged.connect(self._on_history)
-        h.addWidget(self.history)
-        lay.addWidget(row)
+        row2.addWidget(self.history)
+        self.config_hint = QLabel("")
+        self.config_hint.setObjectName("Muted")
+        row2.addWidget(self.config_hint, 1)
+        self.settings_btn = ghost_button("抓取设置")
+        self.settings_btn.setToolTip("默认标准整站即可：3000 页、深度 8、8 并发、不渲染；也可一键套用快速体检 / 深度渲染")
+        self.settings_btn.clicked.connect(self.open_settings)
+        row2.addWidget(self.settings_btn)
+        pv.addLayout(row2)
+        lay.addWidget(panel)
+        self._update_config_hint()
 
         # 指标条
         self.strip = QWidget()
@@ -4835,36 +4920,134 @@ class AuditPage(QWidget):
         self.strip.setFixedHeight(64)
         s = QHBoxLayout(self.strip)
         s.setContentsMargins(20, 0, 20, 0)
-        s.setSpacing(18)
+        s.setSpacing(14)
         self.metrics: dict[str, QLabel] = {}
-        for key, label in [("urls", "已抓 URL"), ("issues", "问题数"), ("errors", "错误页"),
-                           ("avg_ms", "平均响应")]:
+        for key, label, color in [
+            ("urls", "已抓 URL", None), ("high", "高危", DANGER), ("mid", "中危", WARNING),
+            ("low", "低危", TEXT_MUTED), ("errors", "错误页", DANGER), ("avg_ms", "平均响应", None),
+        ]:
             num = QLabel("0")
             num.setObjectName("StatNumberSmall")
-            s.addWidget(num)
+            if color:
+                num.setStyleSheet(f"color: {color};")
             cap = QLabel(label)
             cap.setObjectName("StatLabel")
+            s.addWidget(num)
             s.addWidget(cap)
             self.metrics[key] = num
         s.addStretch(1)
         self.progress = QProgressBar()
-        self.progress.setFixedWidth(220)
+        self.progress.setFixedWidth(170)
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
         s.addWidget(self.progress)
         self.status = QLabel("等待开始")
         self.status.setObjectName("Caption")
+        self.status.setMaximumWidth(320)
         s.addWidget(self.status)
         lay.addWidget(self.strip)
 
-        # 站点趋势（同一站点抓过两次以上才出现）
-        self.trend = TrendPanel()
-        self.trend.kind_changed.connect(self._on_trend_kind)
-        self.trend.picked.connect(self._on_trend_pick)
-        lay.addWidget(self.trend)
+        # 第二步 / 第三步：三个结果标签页
+        self.result_tabs = QTabWidget()
+        self.result_tabs.addTab(self._build_fix_tab(), "② 优先修复")
+        self.result_tabs.addTab(self._build_issues_tab(), "问题与页面")
+        self.result_tabs.addTab(self._build_trend_tab(), "历史趋势")
+        lay.addWidget(self.result_tabs, 1)
 
-        # 左右两栏
+    def _build_tools_menu(self, menu: QMenu) -> None:
+        def add(m, text: str, slot, data: bool = True, compare: bool = False):
+            act = m.addAction(text)
+            act.triggered.connect(slot)
+            if data:
+                self._tool_actions_data.append(act)
+            if compare:
+                self._tool_actions_compare.append(act)
+            return act
+
+        m = menu.addMenu("报告与对比")
+        add(m, "完整修复队列（含低优先级）", self.open_fixqueue)
+        add(m, "历史对比…", self.open_compare, data=False, compare=True)
+        add(m, "分布图（状态码 / 深度 / 体积）", self.open_dashboard)
+
+        m = menu.addMenu("内容与链接")
+        add(m, "重复内容", self.open_dup_groups)
+        add(m, "锚文本", self.open_anchor)
+        add(m, "外链", self.open_external)
+        add(m, "内链权重", self.open_linkrank)
+        add(m, "Meta 关键词", self.open_metakw)
+        add(m, "标题 / 描述建议", self.open_text_suggest)
+        add(m, "SERP 预览", self.open_serp)
+        add(m, "HTML 统计", self.open_html_stats)
+
+        m = menu.addMenu("索引与规范")
+        add(m, "robots.txt", self.open_robots)
+        add(m, "索引指令（meta / X-Robots-Tag）", self.open_directives)
+        add(m, "hreflang", self.open_hreflang)
+        add(m, "分页", self.open_pagination)
+        add(m, "Sitemap 覆盖", self.open_sitemap_cov)
+        add(m, "正则检索", self.open_search)
+
+        m = menu.addMenu("结构与性能")
+        add(m, "站点结构", self.open_structure)
+        add(m, "分段", self.open_segments)
+        add(m, "站点图", self.open_graph)
+        add(m, "PageSpeed", self.open_psi)
+        add(m, "GSC 收录", self.open_gsc)
+        add(m, "GSC 流量", self.open_gsc_sa)
+
+        m = menu.addMenu("自定义与导出")
+        add(m, "抽取规则…", self.open_extract_rules, data=False)
+        add(m, "生成 Sitemap XML…", self.export_sitemap)
+        add(m, "打开导出目录", self.open_outdir, data=False)
+
+    def _build_fix_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 10, 0, 0)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.fix_hint = QLabel("优先修复清单")
+        self.fix_hint.setFont(bold_font(10))
+        top.addWidget(self.fix_hint)
+        top.addStretch(1)
+        fl = QLabel("显示")
+        fl.setObjectName("Muted")
+        top.addWidget(fl)
+        self.fix_sev_filter = QComboBox()
+        self.fix_sev_filter.addItem("高 + 中（推荐）", "hm")
+        self.fix_sev_filter.addItem("仅高危", "h")
+        self.fix_sev_filter.addItem("全部（含低危）", "all")
+        self.fix_sev_filter.setMinimumWidth(190)
+        self.fix_sev_filter.currentIndexChanged.connect(self._fill_fixes)
+        top.addWidget(self.fix_sev_filter)
+        self.fix_open_btn = ghost_button("完整修复队列")
+        self.fix_open_btn.setToolTip("完整版修复队列：含低优先级、分类筛选、导出 CSV / Markdown")
+        self.fix_open_btn.clicked.connect(self.open_fixqueue)
+        top.addWidget(self.fix_open_btn)
+        lay.addLayout(top)
+
+        self.fix_table = _table(
+            ["#", "类别", "级别", "问题", "影响页", "修复动作", "样例 URL"],
+            [40, 86, 48, 170, 64, None, 220],
+        )
+        self.fix_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.fix_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.fix_table.cellClicked.connect(self._on_fix_pick)
+        self.fix_table.cellDoubleClicked.connect(self._open_fix_detail)
+        lay.addWidget(self.fix_table, 1)
+        self.fix_footer = QLabel("按严重度排序：先修完高危，再看中危；双击一行查看涉及页面，完整版里可看低优先级。")
+        self.fix_footer.setObjectName("Muted")
+        self.fix_footer.setWordWrap(True)
+        lay.addWidget(self.fix_footer)
+        return w
+
+    def _build_issues_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 10, 0, 0)
+        lay.setSpacing(0)
         body = QHBoxLayout()
         body.setSpacing(12)
 
@@ -4872,15 +5055,32 @@ class AuditPage(QWidget):
         self.kind_hint = QLabel("0 类")
         self.kind_hint.setObjectName("Muted")
         left_top.addWidget(self.kind_hint)
+        self.kind_sev_filter = QComboBox()
+        self.kind_sev_filter.addItem("高 + 中（推荐）", "hm")
+        self.kind_sev_filter.addItem("仅高危", "h")
+        self.kind_sev_filter.addItem("全部（含低危）", "all")
+        self.kind_sev_filter.setMinimumWidth(190)
+        self.kind_sev_filter.currentIndexChanged.connect(self._on_kind_filter_changed)
+        left_top.addWidget(self.kind_sev_filter)
         self.kind_table = _table(["类型", "级别", "数量"], [None, 44, 56])
         self.kind_table.cellClicked.connect(self._on_kind)
         left_lay.addWidget(self.kind_table, 1)
         body.addWidget(left, 2)
 
         right, right_lay, right_top = _panel("URL 明细", "")
+        self.kind_filter_label = QLabel("")
+        self.kind_filter_label.setObjectName("Muted")
+        self.kind_filter_label.setMaximumWidth(240)
+        right_top.addWidget(self.kind_filter_label)
+        self.clear_kind_btn = ghost_button("清除")
+        self.clear_kind_btn.setToolTip("清除问题类型筛选，回到全部 URL")
+        self.clear_kind_btn.clicked.connect(self._clear_kind)
+        self.clear_kind_btn.hide()
+        right_top.addWidget(self.clear_kind_btn)
+        right_top.addStretch(1)
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索 URL / 标题")
-        self.search.setFixedWidth(220)
+        self.search.setFixedWidth(200)
         self.search.textChanged.connect(lambda _t: self._fill_pages())
         right_top.addWidget(self.search)
         self.only_issue = QCheckBox("只看有问题")
@@ -4893,35 +5093,187 @@ class AuditPage(QWidget):
         self.pages_table.cellDoubleClicked.connect(self._open_page)
         right_lay.addWidget(self.pages_table, 1)
         body.addWidget(right, 5)
-        lay.addLayout(body, 1)
+        lay.addLayout(body)
+        return w
+
+    def _build_trend_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 10, 0, 0)
+        lay.setSpacing(8)
+        self.trend_note = QLabel("说明：趋势只统计同一站点已入库的诊断结果；旧版本若未运行诊断可能显示 0，请以本次结果为准。可在图表左上角切换全部规则或单条规则。")
+        self.trend_note.setObjectName("Muted")
+        self.trend_note.setWordWrap(True)
+        lay.addWidget(self.trend_note)
+        self.trend_empty = QLabel("同一站点抓取两次以上后，这里会显示问题数与高危数走势。")
+        self.trend_empty.setObjectName("Muted")
+        self.trend_empty.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self.trend_empty)
+        self.trend = TrendPanel()
+        self.trend.kind_changed.connect(self._on_trend_kind)
+        self.trend.picked.connect(self._on_trend_pick)
+        lay.addWidget(self.trend)
+        lay.addStretch(1)
+        return w
+
+    def _update_config_hint(self) -> None:
+        if not hasattr(self, "config_hint"):
+            return
+        v = self.values
+        source = {"spider": "整站抓取", "list": "网址列表", "sitemap": "Sitemap"}.get(
+            str(v.get("source", "spider")), "整站抓取")
+        parts = [
+            source,
+            f"最多 {int(v.get('max_urls', 3000))} 页",
+            f"深度 {int(v.get('max_depth', 8))}",
+            f"并发 {int(v.get('workers', 8))}",
+            "JS 渲染" if v.get("render") else "不渲染",
+        ]
+        if v.get("proxy"):
+            parts.append("已配代理")
+        self.config_hint.setText("当前设置：" + " · ".join(parts))
+
+    def _mode(self) -> str:
+        return str(self.mode_combo.currentData() or "spider")
+
+    def _sync_mode_ui(self) -> None:
+        if not hasattr(self, "mode_combo"):
+            return
+        mode = self._mode()
+        is_spider = mode == "spider"
+        self.site.setVisible(is_spider)
+        self.source_edit.setVisible(not is_spider)
+        self.browse_btn.setVisible(not is_spider)
+        if is_spider:
+            self.step_label.setText("① 输入网址")
+            self.site.setPlaceholderText("https://www.example.com  或直接填域名")
+        elif mode == "list":
+            self.step_label.setText("① 网址列表")
+            self.source_edit.setPlaceholderText("选择或粘贴 txt / csv 文件路径（一行一个网址）")
+        else:
+            self.step_label.setText("① Sitemap")
+            self.source_edit.setPlaceholderText("https://site.com/sitemap.xml，或选择本地 xml 文件")
+
+    def _set_input_mode(self, mode: str, source_path: str | None = None) -> None:
+        if mode not in ("spider", "list", "sitemap"):
+            mode = "spider"
+        self.values["source"] = mode
+        if source_path is not None and (mode != "spider" or source_path):
+            self.values["source_path"] = source_path
+            self.source_edit.setText(source_path)
+        self.mode_combo.blockSignals(True)
+        idx = self.mode_combo.findData(mode)
+        self.mode_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.mode_combo.blockSignals(False)
+        self._sync_mode_ui()
+        self._update_config_hint()
+
+    def _on_mode_changed(self, _index: int = 0) -> None:
+        mode = self._mode()
+        path = self.source_edit.text().strip() if mode != "spider" else str(self.values.get("source_path", "") or "")
+        self._save_settings({**self.values, "source": mode, "source_path": path})
+        if mode == "spider":
+            self._set_status("已切换到「整站抓取」：输入网址后点开始审计")
+        elif mode == "list":
+            self._set_status("已切换到「网址列表」：选择或粘贴 txt / csv 文件")
+        else:
+            self._set_status("已切换到「Sitemap」：填写 sitemap.xml 地址或选择本地 xml")
+
+    def _pick_source(self) -> None:
+        mode = self._mode()
+        if mode == "list":
+            path, _ = QFileDialog.getOpenFileName(
+                self, "选择网址列表", "", "网址列表 (*.txt *.csv);;所有文件 (*.*)")
+        else:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "选择 Sitemap", "", "Sitemap (*.xml *.xml.gz *.txt);;所有文件 (*.*)")
+        if path:
+            self.source_edit.setText(path)
+            self._save_settings({**self.values, "source": mode, "source_path": path})
+            self._set_status(f"已选择：{Path(path).name}", tooltip=path)
+
+    @staticmethod
+    def _sev_match(sev: str, mode: str) -> bool:
+        if mode == "all":
+            return True
+        if mode == "h":
+            return sev == "高"
+        return sev in ("高", "中")
 
     # ---------------- 数据加载 ----------------
     def refresh(self) -> None:
         store = AuditStore()
         try:
-            self._runs = store.runs(20)
+            self._runs = store.runs(30)
             latest = store.latest_run()
+            unfinished = bool(store.unfinished_runs(1))
         finally:
             store.close()
         self.history.blockSignals(True)
         self.history.clear()
         for run in self._runs:
             stats = run.get("stats") or {}
+            urls = int(stats.get("urls") or 0)
             self.history.addItem(
-                f"{run['site']} · {run['started_at'][5:16]} · {stats.get('urls', 0)} URL",
+                f"{run['site']} · {run['started_at'][5:16]} · {urls} 页",
                 int(run["id"]),
             )
         self.history.blockSignals(False)
+        running = self.is_running()
+        self.resume_btn.setVisible(unfinished and not running)
+        self.resume_btn.setEnabled(unfinished and not running)
+        self.compare_enabled = len(self._runs) >= 2
         if latest:
+            self.history.blockSignals(True)
             self.history.setCurrentIndex(0)
+            self.history.blockSignals(False)
             self.load_run(int(latest["id"]))
         else:
-            self.status.setText("还没有抓取记录")
-        store = AuditStore()
-        try:
-            self.resume_btn.setEnabled(bool(store.unfinished_runs(1)) and not self.is_running())
-        finally:
-            store.close()
+            self.run_id = 0
+            self._reset_empty_state()
+
+    def _reset_empty_state(self) -> None:
+        self.run_id = 0
+        self._stats = {}
+        self._groups = []
+        self._fix_payload = {"rows": [], "totals": {}}
+        self._fix_rows = []
+        self.fix_table.setRowCount(0)
+        self.kind_table.setRowCount(0)
+        self.pages_table.setRowCount(0)
+        self.kind_hint.setText("0 类")
+        self.fix_hint.setText("还没有审计记录，先在上方输入网址开始抓取。")
+        self._reset_metrics()
+        self._set_status("还没有审计记录")
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.accept_btn.setEnabled(False)
+        self.export_btn.setEnabled(False)
+        for act in self._export_actions:
+            act.setEnabled(False)
+        self._sync_tool_actions(False)
+        self.trend.hide()
+        self.trend_empty.show()
+
+    def _sync_tool_actions(self, has_data: bool) -> None:
+        for act in self._tool_actions_data:
+            act.setEnabled(has_data)
+        for act in self._tool_actions_compare:
+            act.setEnabled(bool(getattr(self, "compare_enabled", False)))
+
+    def _sync_kind_controls(self) -> None:
+        has_kind = bool(self._kind)
+        self.kind_filter_label.setText(f"筛选：{self._kind}" if has_kind else "")
+        self.kind_filter_label.setToolTip(self._kind if has_kind else "")
+        self.clear_kind_btn.setVisible(has_kind)
+        self.search.setEnabled(not has_kind)
+        self.only_issue.setEnabled(not has_kind)
+        if has_kind:
+            self.search.setToolTip("已按问题类型筛选，点「清除」后可搜索全部 URL")
+            self.only_issue.setToolTip("已按问题类型筛选，点「清除」后可按问题筛选页面")
+        else:
+            self.search.setToolTip("")
+            self.only_issue.setToolTip("")
 
     def _on_history(self, index: int) -> None:
         if index < 0:
@@ -4945,8 +5297,13 @@ class AuditPage(QWidget):
             store.close()
         if kind and payload:
             self.trend.show_kind(payload)
+            points = payload.get("points") or []
         elif full:
             self.trend.set_data(full, kinds=kinds, keep="")
+            points = full.get("points") or []
+        else:
+            points = []
+        self.trend_empty.setVisible(len(points) < 2)
 
     def _on_trend_pick(self, run_id: int) -> None:
         index = self.history.findData(int(run_id))
@@ -4958,66 +5315,174 @@ class AuditPage(QWidget):
         self.load_run(int(run_id))
 
     def load_run(self, run_id: int) -> None:
-        self.run_id = run_id
+        self.run_id = int(run_id)
+        self._kind = ""
         store = AuditStore()
         try:
-            stats = store.stats(run_id)
-            groups = store.issue_groups(run_id)
-            run = next((r for r in store.runs(50) if int(r["id"]) == run_id), None)
-            trend = trend_mod.series(store, run_id, limit=10)
-            kinds = trend_mod.kind_list(store, run_id, limit=10)
+            stats = store.stats(self.run_id)
+            groups = store.issue_groups(self.run_id)
+            run = next((r for r in store.runs(50) if int(r["id"]) == self.run_id), None)
+            trend = trend_mod.series(store, self.run_id, limit=10)
+            kinds = trend_mod.kind_list(store, self.run_id, limit=10)
             keep = self._trend_kind if self._trend_kind in kinds else ""
-            kind_trend = trend_mod.kind_series(store, run_id, keep, limit=10) if keep else None
+            kind_trend = trend_mod.kind_series(store, self.run_id, keep, limit=10) if keep else None
+            fix_payload = fixq_mod.build(store, self.run_id)
         finally:
             store.close()
-        self.trend.set_data(trend, kinds=kinds, keep=keep)
-        if kind_trend:
-            self._trend_kind = keep
-            self.trend.show_kind(kind_trend)
+
+        self._stats = stats
+        self._groups = groups
+        self._fix_payload = fix_payload
+        if self._trend_kind not in kinds:
+            self._trend_kind = ""
+
+        self.search.blockSignals(True)
+        self.search.clear()
+        self.search.blockSignals(False)
+        self.fix_sev_filter.blockSignals(True)
+        idx = self.fix_sev_filter.findData("hm")
+        if idx >= 0:
+            self.fix_sev_filter.setCurrentIndex(idx)
+        self.fix_sev_filter.blockSignals(False)
+        self.kind_sev_filter.blockSignals(True)
+        idx = self.kind_sev_filter.findData("hm")
+        if idx >= 0:
+            self.kind_sev_filter.setCurrentIndex(idx)
+        self.kind_sev_filter.blockSignals(False)
+
         self._set_metrics(stats)
-        self._fill_kinds(groups)
+        self._fill_fixes()
+        self._fill_kinds()
         self._fill_pages()
+
+        self.trend.set_data(trend, kinds=kinds, keep=keep)
+        points = trend.get("points") or []
+        if kind_trend:
+            self.trend.show_kind(kind_trend)
+            points = kind_trend.get("points") or []
+        self.trend_empty.setVisible(len(points) < 2)
+        self.trend.setVisible(len(points) >= 2)
+
+        has_data = int(stats.get("urls") or 0) > 0
+        self.accept_btn.setEnabled(has_data)
+        self.export_btn.setEnabled(has_data)
+        for act in self._export_actions:
+            act.setEnabled(has_data)
+        self._sync_tool_actions(has_data)
+
         if run:
-            self.site.setText(str(run["site"]))
-            self.accept_btn.setEnabled(stats["urls"] > 0)
-            self.export_btn.setEnabled(stats["urls"] > 0)
-            self.csv_btn.setEnabled(stats["urls"] > 0)
-            self.sitemap_btn.setEnabled(stats["urls"] > 0)
-            self.regex_btn.setEnabled(stats["urls"] > 0)
-            self.structure_btn.setEnabled(stats["urls"] > 0)
-            self.html_stats_btn.setEnabled(stats["urls"] > 0)
-            self.segments_btn.setEnabled(stats["urls"] > 0)
-            self.dashboard_btn.setEnabled(stats["urls"] > 0)
-            self.robots_btn.setEnabled(stats["urls"] > 0)
-            self.directives_btn.setEnabled(stats["urls"] > 0)
-            self.hreflang_btn.setEnabled(stats["urls"] > 0)
-            self.pagination_btn.setEnabled(stats["urls"] > 0)
-            self.anchor_btn.setEnabled(stats["urls"] > 0)
-            self.fix_btn.setEnabled(stats["urls"] > 0)
-            self.serp_btn.setEnabled(stats["urls"] > 0)
-            self.text_suggest_btn.setEnabled(stats["urls"] > 0)
-            self.sitemap_cov_btn.setEnabled(stats["urls"] > 0)
-            self.dup_btn.setEnabled(stats["urls"] > 0)
-            self.psi_btn.setEnabled(stats["urls"] > 0)
-            self.gsc_btn.setEnabled(stats["urls"] > 0)
-            self.gsc_sa_btn.setEnabled(stats["urls"] > 0)
-            self.metakw_btn.setEnabled(stats["urls"] > 0)
-            self.external_btn.setEnabled(stats["urls"] > 0)
-            self.linkrank_btn.setEnabled(stats["urls"] > 0)
-            self.graph_btn.setEnabled(stats["urls"] > 0)
-            self.status.setText(
-                f"{run['started_at']} · {'已完成' if run['status'] == 'done' else run['status']}"
-            )
-        self.progress.setRange(0, 100)
-        self.progress.setValue(100 if stats["urls"] else 0)
+            self._apply_run_inputs(run)
+            if not self.is_running():
+                self._set_status(f"{run['started_at']} · {'已完成' if run['status'] == 'done' else run['status']}")
+                self.progress.setRange(0, 100)
+                self.progress.setValue(100 if has_data else 0)
+
+    def _apply_run_inputs(self, run: dict) -> None:
+        try:
+            raw = json.loads(run.get("options_json") or "{}")
+            if not isinstance(raw, dict):
+                raw = {}
+        except Exception:
+            raw = {}
+        mode = str(raw.get("source") or "spider").lower()
+        if mode not in ("spider", "list", "sitemap"):
+            mode = "spider"
+        self._set_input_mode(mode, str(raw.get("source_path") or ""))
+        if run.get("site"):
+            self.site.setText(str(run.get("site") or ""))
 
     def _set_metrics(self, stats: dict) -> None:
         self.metrics["urls"].setText(str(stats.get("urls", 0)))
-        self.metrics["issues"].setText(str(stats.get("issues", 0)))
+        self.metrics["high"].setText(str(stats.get("high", 0)))
+        self.metrics["mid"].setText(str(stats.get("mid", 0)))
+        self.metrics["low"].setText(str(stats.get("low", 0)))
         self.metrics["errors"].setText(str(stats.get("errors", 0)))
         self.metrics["avg_ms"].setText(f"{stats.get('avg_ms', 0)}ms")
 
-    def _fill_kinds(self, groups: list[dict]) -> None:
+    def _reset_metrics(self) -> None:
+        for key in ("urls", "high", "mid", "low", "errors", "avg_ms"):
+            self.metrics[key].setText("0")
+
+    def _update_sev_filter_labels(self) -> None:
+        totals = (self._fix_payload or {}).get("totals") or {}
+        low_kinds = int(totals.get("low") or 0)
+        hm_kinds = int(totals.get("high") or 0) + int(totals.get("mid") or 0)
+        for combo in (self.fix_sev_filter, self.kind_sev_filter):
+            idx = combo.findData("all")
+            if idx >= 0:
+                combo.setItemText(idx, f"全部（含低危 {low_kinds} 类）")
+            idx = combo.findData("hm")
+            if idx >= 0:
+                combo.setItemText(idx, f"高 + 中（推荐 · {hm_kinds} 类）")
+
+    def _fill_fixes(self) -> None:
+        if not hasattr(self, "fix_table"):
+            return
+        self._update_sev_filter_labels()
+        rows = list((self._fix_payload or {}).get("rows") or [])
+        mode = self.fix_sev_filter.currentData() or "hm"
+        filtered = [r for r in rows if self._sev_match(str(r.get("severity") or ""), mode)]
+        self._fix_rows = filtered
+        self.fix_table.setRowCount(0)
+        for r in filtered:
+            row = self.fix_table.rowCount()
+            self.fix_table.insertRow(row)
+            self.fix_table.setRowHeight(row, 38)
+            action = str(r.get("action") or "")
+            samples = list(r.get("sample") or [])
+            vals = [
+                str(r.get("rank") or ""),
+                str(r.get("category") or ""),
+                str(r.get("severity") or ""),
+                str(r.get("kind") or ""),
+                str(r.get("pages") or 0),
+                action,
+                samples[0] if samples else "—",
+            ]
+            for col, value in enumerate(vals):
+                item = QTableWidgetItem(value)
+                if col == 0:
+                    item.setForeground(QColor(TEXT_MUTED))
+                elif col == 2:
+                    item.setForeground(QColor(SEV_COLOR.get(str(r.get("severity")), TEXT_SUB)))
+                    item.setFont(bold_font())
+                elif col == 4:
+                    item.setForeground(QColor(TEXT_SUB))
+                if col in (3, 5):
+                    tip = value
+                    if samples:
+                        tip += "\n\n样例页：\n" + "\n".join(samples)
+                    item.setToolTip(tip)
+                elif col == 6:
+                    item.setToolTip(value)
+                self.fix_table.setItem(row, col, item)
+        stats = self._stats or {}
+        total_rows = len(rows)
+        if not filtered:
+            if total_rows == 0:
+                self.fix_hint.setText("没有发现问题 —— 当前抓取与诊断没有命中的规则。")
+            elif mode == "h":
+                self.fix_hint.setText("没有高危问题；可把右侧筛选切到「高 + 中」或「全部」继续看。")
+            else:
+                self.fix_hint.setText("没有高/中危问题；低优先级项可在右侧筛选切到「全部」查看。")
+        else:
+            if mode == "all":
+                self.fix_hint.setText(
+                    f"共 {len(filtered)} 类问题 · 高 {stats.get('high', 0)} 条 / 中 {stats.get('mid', 0)} 条 / 低 {stats.get('low', 0)} 条")
+            else:
+                self.fix_hint.setText(
+                    f"优先修复 {len(filtered)} 类（高 {stats.get('high', 0)} 条 / 中 {stats.get('mid', 0)} 条）"
+                    f" · 低优先级 {stats.get('low', 0)} 条已折叠")
+        self.fix_open_btn.setEnabled(self.run_id > 0)
+
+    def _fill_kinds(self) -> None:
+        if not hasattr(self, "kind_table"):
+            return
+        mode = self.kind_sev_filter.currentData() or "hm"
+        groups = [g for g in self._groups if self._sev_match(str(g.get("severity") or ""), mode)]
+        hidden = max(0, len(self._groups) - len(groups))
+        if self._kind and not any(g.get("kind") == self._kind for g in groups):
+            self._kind = ""
         self.kind_table.setRowCount(0)
         for g in groups:
             row = self.kind_table.rowCount()
@@ -5036,11 +5501,17 @@ class AuditPage(QWidget):
             count = QTableWidgetItem(str(g["n"]))
             count.setForeground(QColor(TEXT_SUB))
             self.kind_table.setItem(row, 2, count)
-        self.kind_hint.setText(f"{len(groups)} 类")
+        if mode == "all":
+            self.kind_hint.setText(f"{len(groups)} 类")
+        elif hidden:
+            self.kind_hint.setText(f"{len(groups)} 类（低危 {hidden} 类已藏）")
+        else:
+            self.kind_hint.setText(f"{len(groups)} 类")
 
     def _fill_pages(self) -> None:
         if not self.run_id:
             return
+        self._sync_kind_controls()
         store = AuditStore()
         try:
             if self._kind:
@@ -5076,23 +5547,72 @@ class AuditPage(QWidget):
                 self.pages_table.setItem(row, col, item)
 
     # ---------------- 交互 ----------------
+    def _on_kind_filter_changed(self, _index: int = 0) -> None:
+        self._kind = ""
+        self.kind_table.clearSelection()
+        self._fill_kinds()
+        self._fill_pages()
+
     def _on_kind(self, row: int, _col: int) -> None:
         item = self.kind_table.item(row, 0)
         if not item:
             return
         self._kind = item.text()
-        self.status.setText(f"筛选：{self._kind}")
         self._fill_pages()
+        self._set_status(f"筛选问题：{self._kind}（{self.pages_table.rowCount()} 页）")
+
+    def _clear_kind(self) -> None:
+        self._kind = ""
+        self.kind_table.clearSelection()
+        self._fill_pages()
+        self._set_status("已清除问题类型筛选")
+
+    def _on_fix_pick(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._fix_rows):
+            r = self._fix_rows[row]
+            self._set_status(f"#{r.get('rank')} {r.get('kind')}：{r.get('action')}")
+
+    def _open_fix_detail(self, row: int, _col: int) -> None:
+        if 0 <= row < len(self._fix_rows):
+            self._open_issue_detail(str(self._fix_rows[row].get("kind") or ""))
+
+    def _open_issue_detail(self, kind: str) -> None:
+        if not kind:
+            return
+        group = next((g for g in self._groups if g.get("kind") == kind), None)
+        if group:
+            mode = self.kind_sev_filter.currentData() or "hm"
+            if not self._sev_match(str(group.get("severity") or ""), mode):
+                idx = self.kind_sev_filter.findData("all")
+                if idx >= 0:
+                    self.kind_sev_filter.blockSignals(True)
+                    self.kind_sev_filter.setCurrentIndex(idx)
+                    self.kind_sev_filter.blockSignals(False)
+        self._kind = kind
+        self._fill_kinds()
+        self._fill_pages()
+        for r in range(self.kind_table.rowCount()):
+            item = self.kind_table.item(r, 0)
+            if item and item.text() == kind:
+                self.kind_table.selectRow(r)
+                break
+        self.result_tabs.setCurrentIndex(1)
+        self._set_status(f"筛选问题：{kind}（{self.pages_table.rowCount()} 页）")
 
     def _open_page(self, row: int, _col: int) -> None:
         item = self.pages_table.item(row, 0)
-        if item and item.text().startswith("http"):
+        if item:
             QDesktopServices.openUrl(QUrl(item.text()))
 
+    # ---------------- 工具入口 ----------------
     def open_settings(self) -> None:
+        if self.is_running():
+            self._set_status("抓取进行中，先停止再改设置")
+            return
         dlg = AuditSettingsDialog(self.values, self)
         if dlg.exec() == QDialog.Accepted:
             self._save_settings({**self.values, **dlg.values()})
+            self._set_status("设置已保存，下次抓取生效")
 
     def open_extract_rules(self) -> None:
         dlg = ExtractRulesDialog(list(self.values.get("extract_rules") or []), self)
@@ -5100,9 +5620,8 @@ class AuditPage(QWidget):
             rules = dlg.rules()
             self.values["extract_rules"] = rules
             self._settings.setValue("audit/extract_rules", json.dumps(rules, ensure_ascii=False))
-            self.status.setText(f"已保存 {len(rules)} 条抽取规则")
+            self._set_status(f"已保存 {len(rules)} 条抽取规则")
 
-    # ---------------- 对比 / Sitemap / 检索 ----------------
     def open_compare(self) -> None:
         store = AuditStore()
         try:
@@ -5110,13 +5629,13 @@ class AuditPage(QWidget):
         finally:
             store.close()
         if len(runs) < 2:
-            self.status.setText("至少要有两次抓取才能对比")
+            self._set_status("至少要有两次抓取才能对比")
             return
         CompareDialog(runs, self.run_id, self).exec()
 
     def open_search(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再检索")
+            self._set_status("先抓一次再检索")
             return
         SearchDialog(self.run_id, self).exec()
 
@@ -5127,19 +5646,19 @@ class AuditPage(QWidget):
 
     def open_structure(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看结构")
+            self._set_status("先抓一次再看结构")
             return
         StructureDialog(self.run_id, self).exec()
 
     def open_pagination(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看分页")
+            self._set_status("先抓一次再看分页")
             return
         PaginationDialog(self.run_id, self).exec()
 
     def open_anchor(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看锚文本")
+            self._set_status("先抓一次再看锚文本")
             return
         AnchorDialog(self.run_id, self).exec()
 
@@ -5150,98 +5669,103 @@ class AuditPage(QWidget):
 
     def open_fixqueue(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看修复队列")
+            self._set_status("先抓一次再看修复队列")
             return
         FixQueueDialog(self.run_id, self).exec()
 
     def open_directives(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看 robots 指令")
+            self._set_status("先抓一次再看 robots 指令")
             return
         DirectivesDialog(self.run_id, self).exec()
 
     def open_hreflang(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看 hreflang")
+            self._set_status("先抓一次再看 hreflang")
             return
         HreflangDialog(self.run_id, self).exec()
 
     def open_robots(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看 robots")
+            self._set_status("先抓一次再看 robots")
             return
         RobotsDialog(self.run_id, self, site=self.site.text().strip()).exec()
 
     def open_serp(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看 SERP 预览")
+            self._set_status("先抓一次再看 SERP 预览")
             return
         SerpPreviewDialog(self.run_id, self).exec()
 
     def open_text_suggest(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看标题描述")
+            self._set_status("先抓一次再看标题描述")
             return
         TextSuggestDialog(self.run_id, self).exec()
 
     def open_sitemap_cov(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看 Sitemap 覆盖")
+            self._set_status("先抓一次再看 Sitemap 覆盖")
             return
         SitemapCovDialog(self.run_id, self, site=self.site.text().strip()).exec()
 
     def open_dup_groups(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看重复内容")
+            self._set_status("先抓一次再看重复内容")
             return
         DupGroupDialog(self.run_id, self).exec()
 
     def open_psi(self) -> None:
-        if self.run_id is None:
+        if not self.run_id:
+            self._set_status("先抓一次再用 PageSpeed")
             return
         PageSpeedDialog(self.run_id, self).exec()
 
     def open_gsc(self) -> None:
-        if self.run_id is None:
+        if not self.run_id:
+            self._set_status("先抓一次再看 GSC 收录")
             return
         GscDialog(self.run_id, self).exec()
 
     def open_gsc_sa(self) -> None:
-        if self.run_id is None:
+        if not self.run_id:
+            self._set_status("先抓一次再看 GSC 流量")
             return
         GscSaDialog(self.run_id, self).exec()
 
     def open_metakw(self) -> None:
-        if self.run_id is None:
+        if not self.run_id:
+            self._set_status("先抓一次再看 Meta 关键词")
             return
         MetaKeywordsDialog(self.run_id, self).exec()
 
     def open_external(self) -> None:
-        if self.run_id is None:
+        if not self.run_id:
+            self._set_status("先抓一次再看外链")
             return
         ExternalDialog(self.run_id, self).exec()
 
     def open_linkrank(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看内链权重")
+            self._set_status("先抓一次再看内链权重")
             return
         LinkScoreDialog(self.run_id, self).exec()
 
     def open_graph(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看站点图")
+            self._set_status("先抓一次再看站点图")
             return
         GraphDialog(self.run_id, self).exec()
 
     def open_dashboard(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再看分布")
+            self._set_status("先抓一次再看分布")
             return
         DashboardDialog(self.run_id, self).exec()
 
     def open_segments(self) -> None:
         if not self.run_id:
-            self.status.setText("先抓一次再分段")
+            self._set_status("先抓一次再分段")
             return
         SegmentsDialog(self.run_id, self, self._settings).exec()
 
@@ -5258,13 +5782,13 @@ class AuditPage(QWidget):
 
     def resume_last(self) -> None:
         if self.is_running():
-            self.status.setText("正在抓取，先停止再继续")
+            self._set_status("正在抓取，先停止再继续")
             return
         store = AuditStore()
         try:
             pending = store.unfinished_runs(1)
             if not pending:
-                self.status.setText("没有未完成的抓取")
+                self._set_status("没有未完成的抓取")
                 return
             run = pending[0]
             detail = next((r for r in store.runs(50) if int(r["id"]) == int(run["id"])), {})
@@ -5274,30 +5798,15 @@ class AuditPage(QWidget):
         allowed = {f.name for f in dc_fields(CrawlOptions)}
         kwargs = {k: v for k, v in raw.items() if k in allowed}
         try:
-            options = CrawlOptions(**kwargs)      # 沿用那次抓取的原始配置
+            options = CrawlOptions(**kwargs)
         except Exception:
             options = CrawlOptions()
-        self.site.setText(str(run.get("site", "")))
+        mode = str(getattr(options, "source", "spider") or "spider").lower()
+        self._set_input_mode(mode, str(getattr(options, "source_path", "") or ""))
+        if run.get("site"):
+            self.site.setText(str(run.get("site", "")))
         self._launch(str(run.get("site", "")), options, int(run["id"]))
-        self.status.setText(f"继续抓取 #{run['id']}（已抓过的页面不会重抓）")
-
-    def export_sitemap(self) -> None:
-        if not self.run_id:
-            return
-        store = AuditStore()
-        try:
-            run = next((r for r in store.runs(50) if int(r["id"]) == self.run_id), None)
-            site = (run or {}).get("site", "site")
-            host = site.split("://")[-1].split("/")[0].replace(":", "_") or "site"
-            outdir = app_data_dir() / "audits"
-            path = outdir / f"sitemap_{host}_{datetime.now().strftime('%Y%m%d_%H%M')}.xml"
-            export_sitemap(store, self.run_id, path)
-            total = len(store.conn.execute(
-                "SELECT 1 FROM audit_pages WHERE run_id=?", (self.run_id,)).fetchall())
-        finally:
-            store.close()
-        self.status.setText(f"Sitemap 已生成：{path.name}（候选 {total} 页，已按可索引/自 canonical 过滤）")
-        open_path(path)
+        self._set_status(f"继续抓取 #{run['id']}（已抓过的页面不会重抓）")
 
     # ---------------- 运行 ----------------
     def is_running(self) -> bool:
@@ -5305,23 +5814,30 @@ class AuditPage(QWidget):
 
     def start(self) -> None:
         if self.is_running():
-            self.stop()
             return
+        mode = self._mode()
+        self.values["source"] = mode
         v = self.values
-        source = str(v.get("source", "spider"))
-        source_path = str(v.get("source_path", "")).strip()
+        source = mode
         site = self.site.text().strip()
         if source in ("list", "sitemap"):
+            source_path = self.source_edit.text().strip()
+            self.values["source_path"] = source_path
             if not source_path:
-                self.status.setText("请先在设置里选择网址列表 / Sitemap 文件")
+                self._set_status("请先选择或填写网址列表文件" if source == "list"
+                                 else "请先填写 Sitemap 地址或选择本地 xml 文件")
+                self.source_edit.setFocus()
                 return
             if site:
                 self._settings.setValue("audit/last_site", site)
-        elif not site:
-            self.status.setText("请先填写起始网址")
-            return
         else:
+            source_path = str(v.get("source_path", "")).strip()
+            if not site:
+                self._set_status("请先填写起始网址")
+                self.site.setFocus()
+                return
             self._settings.setValue("audit/last_site", site)
+        self._save_settings({**self.values, "source": source, "source_path": source_path})
         options = CrawlOptions(
             max_urls=int(v.get("max_urls", 3000)),
             max_depth=int(v.get("max_depth", 8)),
@@ -5345,6 +5861,7 @@ class AuditPage(QWidget):
             render_wait_ms=int(v.get("render_wait_ms", 1200)),
             render_shots=bool(v.get("render_shots", False)),
             render_axe=bool(v.get("render_axe", False)),
+            probe_images=bool(v.get("probe_images", False)),
             custom_js=str(v.get("custom_js", "")),
             extract_rules=list(v.get("extract_rules") or []),
             include_regex=str(v.get("include_regex", "")),
@@ -5355,21 +5872,39 @@ class AuditPage(QWidget):
         )
         if v.get("user_agent"):
             options.user_agent = str(v["user_agent"])
-
         self._launch(site, options)
 
     def _launch(self, site: str, options: CrawlOptions, resume_run: int = 0) -> None:
         self._kind = ""
+        self._fix_rows = []
+        self.fix_table.setRowCount(0)
         self.kind_table.setRowCount(0)
         self.pages_table.setRowCount(0)
-        self._set_metrics({"urls": 0, "issues": 0, "errors": 0, "avg_ms": 0})
-        self.progress.setRange(0, max(1, options.max_urls))
-        self.progress.setValue(0)
-        self.status.setText("正在续抓…" if resume_run else "正在抓取…")
-        self.start_btn.setText("停止")
+        self._reset_metrics()
+        self._crawl_errors = 0
+        self._progress_total = 0
+        self._current_max_urls = max(1, int(options.max_urls or 3000))
+        self._current_render = bool(options.render)
+        self.progress.setRange(0, 0)
+        self._set_status("正在续抓…" if resume_run else "正在启动抓取…")
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.resume_btn.hide()
+        self.mode_combo.setEnabled(False)
+        self.site.setEnabled(False)
+        self.source_edit.setEnabled(False)
+        self.browse_btn.setEnabled(False)
+        self.settings_btn.setEnabled(False)
+        self.accept_btn.setEnabled(False)
         self.export_btn.setEnabled(False)
-        self.csv_btn.setEnabled(False)
-        self.resume_btn.setEnabled(False)
+        for act in self._export_actions:
+            act.setEnabled(False)
+        for act in self._tool_actions_data:
+            act.setEnabled(False)
+        for act in self._tool_actions_compare:
+            act.setEnabled(False)
+        self.fix_hint.setText("抓取进行中，完成后会在这里显示优先修复清单…")
+        self.result_tabs.setCurrentIndex(0)
 
         self.worker = AuditWorker(site, options, self, resume_run=resume_run)
         self.worker.event.connect(self._on_event)
@@ -5378,88 +5913,194 @@ class AuditPage(QWidget):
         self.worker.start()
 
     def stop(self) -> None:
-        if self.worker:
+        if self.worker and self.worker.isRunning():
             self.worker.stop()
-            self.status.setText("正在停止…")
+            self.stop_btn.setEnabled(False)
+            self._set_status("正在停止…已抓页面会保留，可点「继续未完成」续抓")
 
     def _on_event(self, ev: dict) -> None:
         etype = ev.get("type")
-        if etype == "page":
+        if etype == "start":
+            seeds = int(ev.get("seeds") or 0)
+            self._progress_total = max(1, seeds)
+            self.progress.setRange(0, self._progress_total)
+            self.progress.setValue(0)
+            self._set_status(
+                f"开始抓取 · 种子 {seeds} 页 · {'JS 渲染' if self._current_render else '快速抓取'}")
+        elif etype == "log":
+            text = str(ev.get("text") or "").strip()
+            if text:
+                self._set_status(text)
+        elif etype == "page":
             crawled = int(ev.get("crawled") or 0)
-            self.progress.setValue(min(crawled, self.progress.maximum()))
+            queued = int(ev.get("queued") or 0)
+            inflight = int(ev.get("inflight") or 0)
+            known = max(1, crawled + queued + inflight)
+            if self._progress_total <= 0:
+                self._progress_total = known
+            self._progress_total = max(self._progress_total, known)
+            self.progress.setRange(0, self._progress_total)
+            self.progress.setValue(min(crawled, self._progress_total))
             self.metrics["urls"].setText(str(crawled))
             if int(ev.get("status") or 0) != 200:
-                self.metrics["errors"].setText(str(int(self.metrics["errors"].text() or 0) + 1))
-            self.status.setText(f"抓取中 · 队列 {ev.get('queued', 0)} · {ev.get('url', '')[:60]}")
+                self._crawl_errors += 1
+                self.metrics["errors"].setText(str(self._crawl_errors))
+            url = str(ev.get("url") or "")
+            short = url if len(url) <= 52 else url[:49] + "…"
+            self._set_status(
+                f"抓取中 · 已抓 {crawled} · 待抓 {queued + inflight} · {short}", tooltip=url)
         elif etype == "diagnose":
-            self.status.setText("正在生成诊断…")
+            self.progress.setRange(0, 0)
+            self._set_status("抓取完成，正在生成诊断与修复优先级…")
 
     def _on_done(self, run_id: int, stats: dict) -> None:
-        self.start_btn.setText("开始抓取")
         self.worker = None
+        self.start_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self.mode_combo.setEnabled(True)
+        self.site.setEnabled(True)
+        self.source_edit.setEnabled(True)
+        self.browse_btn.setEnabled(True)
+        self.settings_btn.setEnabled(True)
         self._set_metrics(stats)
         self.progress.setRange(0, 100)
         self.progress.setValue(100)
-        self.status.setText(
-            f"完成：{stats['urls']} URL，{stats['issues']} 个问题"
-            f"（高 {stats['high']} / 中 {stats['mid']} / 低 {stats['low']}）"
-        )
         self.refresh()
-        self.load_run(run_id)
+        self.load_run(int(run_id))
+        self.result_tabs.setCurrentIndex(0)
+        self._set_status(
+            f"完成：{stats.get('urls', 0)} 页 · 高危 {stats.get('high', 0)} 条 / 中危 {stats.get('mid', 0)} 条"
+            f" / 低危 {stats.get('low', 0)} 条（低危已折叠）")
 
     def _on_failed(self, message: str) -> None:
-        self.start_btn.setText("开始抓取")
         self.worker = None
-        self.status.setText(f"抓取失败：{message}")
+        attempted_mode = self._mode()
+        attempted_path = self.source_edit.text().strip()
+        attempted_site = self.site.text().strip()
+        self.start_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self.mode_combo.setEnabled(True)
+        self.site.setEnabled(True)
+        self.source_edit.setEnabled(True)
+        self.browse_btn.setEnabled(True)
+        self.settings_btn.setEnabled(True)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
+        self.refresh()
+        self._set_input_mode(attempted_mode, attempted_path)
+        if attempted_site:
+            self.site.setText(attempted_site)
+        self._set_status(f"抓取失败：{message}")
 
     # ---------------- 导出 ----------------
+    def _default_export_dir(self) -> Path:
+        raw = str(self._settings.value("audit/export_dir", "") or "").strip()
+        if raw and Path(raw).is_dir():
+            return Path(raw)
+        loc = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+        base = Path(loc) if loc else (Path.home() / "Documents")
+        if not base.is_dir():
+            base = Path.home()
+        return base
+
+    def _remember_export_dir(self, path: str | Path) -> None:
+        p = Path(path)
+        folder = p if p.is_dir() else p.parent
+        if folder.is_dir():
+            self._settings.setValue("audit/export_dir", str(folder))
+
+    def _run_site(self) -> str:
+        if self.run_id:
+            store = AuditStore()
+            try:
+                run = next((r for r in store.runs(50) if int(r["id"]) == self.run_id), None)
+                if run:
+                    return str(run.get("site") or "")
+            finally:
+                store.close()
+        return self.site.text().strip() or "site"
+
     def export(self) -> None:
         if not self.run_id:
             return
+        host = _site_host(self._run_site())
+        default = str(self._default_export_dir() / f"整站审计_{host}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx")
+        path, _ = QFileDialog.getSaveFileName(self, "导出整站审计 Excel", default,
+                                              "Excel 工作簿 (*.xlsx)")
+        if not path:
+            return
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
         store = AuditStore()
         try:
-            run = next((r for r in store.runs(50) if int(r["id"]) == self.run_id), None)
-            site = (run or {}).get("site", "site")
-            host = site.split("://")[-1].split("/")[0].replace(":", "_")
-            outdir = app_data_dir() / "audits"
-            path = outdir / f"整站审计_{host}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
             export_report(store, self.run_id, path,
                           segments=self._segments(),
                           title=str(self.values.get("report_title", "")),
                           client=str(self.values.get("report_client", "")))
         except Exception as exc:
-            self.status.setText(f"导出失败：{exc}")
+            self._set_status(f"导出失败：{exc}")
             return
         finally:
             store.close()
-        self.status.setText(f"已导出：{path.name}")
-        open_path(path.parent)
+        self._remember_export_dir(path)
+        self._set_status(f"已导出 Excel：{Path(path).name}", tooltip=path)
+        open_path(Path(path).parent)
 
     def export_csv(self) -> None:
         if not self.run_id:
             return
+        chosen = QFileDialog.getExistingDirectory(self, "选择 CSV 导出位置", str(self._default_export_dir()))
+        if not chosen:
+            return
+        host = _site_host(self._run_site())
+        outdir = Path(chosen) / f"整站审计_CSV_{host}_{datetime.now().strftime('%Y%m%d_%H%M')}"
         store = AuditStore()
         try:
-            run = next((r for r in store.runs(50) if int(r["id"]) == self.run_id), None)
-            site = (run or {}).get("site", "site")
-            host = site.split("://")[-1].split("/")[0].replace(":", "_") or "site"
-            outdir = app_data_dir() / "audits" / f"csv_{host}_{datetime.now().strftime('%Y%m%d_%H%M')}"
             files = write_csv_files(store, self.run_id, outdir)
         except Exception as exc:
-            self.status.setText(f"CSV 导出失败：{exc}")
+            self._set_status(f"CSV 导出失败：{exc}")
             return
         finally:
             store.close()
-        self.status.setText(f"已导出 {len(files)} 个 CSV 到 {outdir.name}")
+        self._remember_export_dir(chosen)
+        self._set_status(f"已导出 {len(files)} 个 CSV 到 {outdir.name}", tooltip=str(outdir))
         open_path(outdir)
 
+    def export_sitemap(self) -> None:
+        if not self.run_id:
+            return
+        host = _site_host(self._run_site())
+        default = str(self._default_export_dir() / f"sitemap_{host}_{datetime.now().strftime('%Y%m%d_%H%M')}.xml")
+        path, _ = QFileDialog.getSaveFileName(self, "导出 Sitemap XML", default, "Sitemap XML (*.xml)")
+        if not path:
+            return
+        if not path.lower().endswith(".xml"):
+            path += ".xml"
+        store = AuditStore()
+        try:
+            export_sitemap(store, self.run_id, path)
+            total = len(store.conn.execute(
+                "SELECT 1 FROM audit_pages WHERE run_id=?", (self.run_id,)).fetchall())
+        except Exception as exc:
+            self._set_status(f"Sitemap 导出失败：{exc}")
+            return
+        finally:
+            store.close()
+        self._remember_export_dir(path)
+        self._set_status(f"Sitemap 已生成：{Path(path).name}（候选 {total} 页，已按可索引/自 canonical 过滤）",
+                         tooltip=path)
+        open_path(path)
+
     def open_outdir(self) -> None:
-        open_path(app_data_dir() / "audits")
+        target = self._default_export_dir()
+        if target == Path.home():
+            target = app_data_dir() / "audits"
+        if not target.is_dir():
+            target = app_data_dir() / "audits"
+        target.mkdir(parents=True, exist_ok=True)
+        open_path(target)
 
-
-
-
-
+    def _set_status(self, text: str, tooltip: str | None = None) -> None:
+        self.status.setText(text)
+        self.status.setToolTip(tooltip or text)
 

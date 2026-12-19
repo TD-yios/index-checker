@@ -35,6 +35,7 @@ from ui_pages import DashboardPage, ReportsPage
 from ui_query import QueryPage
 from ui_submit import SubmitPage
 from ui_backlinks import BacklinksPage
+from ui_urlindex import UrlIndexPage
 from ui_weather import WeatherChip, WeatherDialog
 from ui_suggest import SuggestPage
 from ui_shared import (
@@ -87,6 +88,7 @@ class MainWindow(QMainWindow):
         self._run_stats: dict[int, dict] = {}
         self._fatal_message = ""
         self._saw_done = False
+        self._side_tasks: dict[str, str] = {}
 
         self.setWindowTitle(f"{APP_NAME} · 多品牌关键词库 · v{APP_VERSION}")
         self.resize(1360, 860)
@@ -143,6 +145,7 @@ class MainWindow(QMainWindow):
             ("reports", "报告中心"),
             ("history", "查询历史"),
             ("audit", "整站审计"),
+            ("urlindex", "URL 收录"),
             ("submit", "URL 提交"),
             ("backlinks", "外链台账"),
         ]
@@ -214,6 +217,7 @@ class MainWindow(QMainWindow):
         self.audit_page = AuditPage(self)
         self.submit_page = SubmitPage(self)
         self.backlinks_page = BacklinksPage(self)
+        self.urlindex_page = UrlIndexPage(self)
         self.pages = {
             "dashboard": self.dashboard_page,
             "library": self.library_page,
@@ -222,6 +226,7 @@ class MainWindow(QMainWindow):
             "reports": self.reports_page,
             "history": self.history_page,
             "audit": self.audit_page,
+            "urlindex": self.urlindex_page,
             "submit": self.submit_page,
             "backlinks": self.backlinks_page,
         }
@@ -340,6 +345,8 @@ class MainWindow(QMainWindow):
             self.submit_page.refresh()
         elif key == "backlinks":
             self.backlinks_page.refresh()
+        elif key == "urlindex":
+            self.urlindex_page.refresh()
 
     def open_weather(self) -> None:
         dlg = WeatherDialog(self.weather_service, self)
@@ -387,6 +394,18 @@ class MainWindow(QMainWindow):
     def is_running(self) -> bool:
         return bool(self.thread and self.thread.isRunning())
 
+    def set_side_task(self, key: str, text: str) -> None:
+        """记录各页面正在执行的任务，统一刷新侧栏「当前…」状态。"""
+        value = str(text or "").strip()
+        if value:
+            self._side_tasks[key] = value
+        else:
+            self._side_tasks.pop(key, None)
+        if not self._side_tasks:
+            self.side_run.setText("当前没有查询")
+        else:
+            self.side_run.setText("；".join(self._side_tasks.values()))
+
     def query_defaults(self) -> dict:
         return self.query_settings
 
@@ -416,8 +435,11 @@ class MainWindow(QMainWindow):
             if key in seen:
                 continue
             xlsx = folder / "收录查询报告.xlsx"
+            url_xlsx = folder / "URL收录查询报告.xlsx"
             csv = folder / "查询汇总.csv"
-            report = xlsx if xlsx.exists() else (csv if csv.exists() else None)
+            report = (xlsx if xlsx.exists() else
+                      (url_xlsx if url_xlsx.exists() else
+                       (csv if csv.exists() else None)))
             if not report:
                 continue
             seen.add(key)
@@ -502,6 +524,7 @@ class MainWindow(QMainWindow):
             screenshot_suggest=bool(values.get("screenshot_suggest", False)),
             screenshot_related=bool(values.get("screenshot_related", False)),
             headless=bool(values.get("headless", True)),
+            device=str(values.get("device") or "desktop"),
             delay_min=delay_avg * 0.7,
             delay_max=delay_avg * 1.5,
             captcha_retry=int(values.get("captcha_retry", 3) or 0),
@@ -553,7 +576,7 @@ class MainWindow(QMainWindow):
             engines=enabled,
             run_dir=str(run_dir),
         )
-        self.side_run.setText(f"查询中 · {len(records)} 个关键词")
+        self.set_side_task("query", f"查询中 · {len(records)} 个关键词")
         self.switch_page("query")
 
         self.thread = RunnerThread(config_path, app_data_dir() / "stop.flag", self)
@@ -565,7 +588,7 @@ class MainWindow(QMainWindow):
         if not self.is_running():
             return
         self.stop_requested = True
-        self.side_run.setText("正在停止…")
+        self.set_side_task("query", "正在停止…")
         if self.thread:
             self.thread.request_stop()
         QTimer.singleShot(3500, self._force_terminate)
@@ -649,7 +672,7 @@ class MainWindow(QMainWindow):
             self._history_run_id = 0
         stop_requested = self.stop_requested
         self.stop_requested = False
-        self.side_run.setText("当前没有查询")
+        self.set_side_task("query", "")
         self.logger.write({
             "type": "ui_finished",
             "exit_code": code,

@@ -20,7 +20,7 @@ from core.config import ENGINE_LABEL
 from ui_theme import DOT_SIZE, FONT_MICRO, PRIMARY_DARK, STAT_STRIP_HEIGHT, plain
 
 APP_NAME = "收录查询工具"
-APP_VERSION = "6.49.0"
+APP_VERSION = "6.55.0"
 APP_AUTHOR = "aromer"
 APP_GITHUB_HANDLE = "@TD-yios"
 APP_GITHUB_URL = "https://github.com/TD-yios/index-checker"
@@ -144,6 +144,7 @@ def default_query_settings() -> dict[str, Any]:
         "proxies": {n: "" for n in ENGINE_ORDER},
         "last_good_proxies": {n: "" for n in ENGINE_ORDER},
         "headless": True,
+        "device": "desktop",
         "stop_on_hit": True,
         "organic_only": False,
         "lock_target_url": False,
@@ -170,7 +171,7 @@ def load_query_settings(settings: QSettings) -> dict[str, Any]:
         try:
             loaded = json.loads(raw)
             if isinstance(loaded, dict):
-                for key in ("pages", "headless", "stop_on_hit", "screenshot_all", "outdir", "delay",
+                for key in ("pages", "headless", "device", "stop_on_hit", "screenshot_all", "outdir", "delay",
                             "captcha_retry", "humanize", "warmup", "organic_only", "lock_target_url",
                         "captcha_solver", "captcha_platform", "captcha_user", "captcha_pass", "captcha_typeid",
                             "screenshot_suggest", "screenshot_related"):
@@ -181,6 +182,8 @@ def load_query_settings(settings: QSettings) -> dict[str, Any]:
                         data[key].update(loaded[key])
         except Exception:
             pass
+    if data.get("device") not in ("desktop", "mobile"):
+        data["device"] = "desktop"
     return data
 
 

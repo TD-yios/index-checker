@@ -28,6 +28,7 @@ class UiSmokeTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_main_window_and_dialogs(self) -> None:
+        from PySide6.QtCore import Qt
         from app import MainWindow
         from ui_submit import AccountDialog
         from ui_dialogs import (
@@ -45,11 +46,73 @@ class UiSmokeTests(unittest.TestCase):
         query = QueryConfigDialog(window.query_settings, 2, 1, window)
         self.assertEqual(set(query.proxy_buttons), {"baidu", "google", "bing", "toutiao"})
         self.assertLessEqual(query.sizeHint().height(), 640)
+        self.assertEqual(query.device_combo.count(), 2)
+        self.assertEqual(query.device_combo.itemData(0), "desktop")
+        self.assertEqual(query.device_combo.itemData(1), "mobile")
+        self.assertEqual(query.values()["device"], "desktop")
+        query.device_combo.setCurrentIndex(1)
+        self.assertEqual(query.values()["device"], "mobile")
+        query.device_combo.setCurrentIndex(0)
         self.assertEqual(query.outdir_edit.toolTip(), query.outdir_edit.text())
         self.assertEqual(query.engine_checks["baidu"].objectName(), "EngineCheck")
         self.assertEqual(window.query_page.results.columnCount(), 11)
         self.assertIn("submit", window.nav_buttons)
         self.assertIn("history", window.nav_buttons)
+        self.assertIn("urlindex", window.nav_buttons)
+        self.assertEqual(window.urlindex_page.table.columnCount(), 9)
+        self.assertEqual(window.urlindex_page.google_proxy_edit.text(), str((window.query_settings.get("proxies") or {}).get("google") or ""))
+        self.assertTrue(hasattr(window.urlindex_page, "google_proxy_test_btn"))
+        self.assertTrue(hasattr(window.urlindex_page, "google_proxy_status"))
+        saved_proxy = window.urlindex_page.google_proxy_edit.text()
+        window.urlindex_page.google_proxy_edit.setText("")
+        window.urlindex_page._test_google_proxy()
+        self.assertEqual(window.urlindex_page.google_proxy_status.property("state"), "error")
+        window.urlindex_page.google_proxy_edit.setText(saved_proxy)
+        self.assertTrue(hasattr(window.urlindex_page, "retry_btn"))
+        self.assertFalse(window.urlindex_page.retry_btn.isEnabled())
+        self.assertTrue(hasattr(window.urlindex_page, "report_btn"))
+        self.assertEqual(window.urlindex_page.report_btn.text(), "导出报告")
+        self.assertEqual(window.side_run.text(), "当前没有查询")
+        window.set_side_task("urlindex", "URL 收录查询中 · 0/3")
+        self.assertEqual(window.side_run.text(), "URL 收录查询中 · 0/3")
+        window.set_side_task("query", "查询中 · 2 个关键词")
+        self.assertEqual(window.side_run.text(), "URL 收录查询中 · 0/3；查询中 · 2 个关键词")
+        window.set_side_task("query", "")
+        self.assertEqual(window.side_run.text(), "URL 收录查询中 · 0/3")
+        window.set_side_task("urlindex", "")
+        self.assertEqual(window.side_run.text(), "当前没有查询")
+        self.assertEqual(window.urlindex_page.device_combo.count(), 3)
+        self.assertEqual(window.urlindex_page.device_combo.itemData(2), "both")
+        window.urlindex_page.device_combo.setCurrentIndex(1)
+        self.assertEqual(window.query_settings.get("device"), "mobile")
+        url_cfg = window.urlindex_page._build_config(["baidu", "google"])
+        self.assertEqual(url_cfg.enabled_engines(), ["baidu", "google"])
+        self.assertEqual(url_cfg.device, "mobile")
+        self.assertEqual(url_cfg.max_pages, 1)
+        self.assertEqual(url_cfg.results_per_page, 10)
+        self.assertTrue(url_cfg.screenshot_on_hit)
+        self.assertTrue(url_cfg.screenshot_all_pages)
+        self.assertIn("URL收录查询", url_cfg.output_dir)
+        query_mobile = QueryConfigDialog(window.query_settings, 2, 1, window)
+        self.assertEqual(query_mobile.device_combo.currentData(), "mobile")
+        window.urlindex_page.device_combo.setCurrentIndex(2)
+        self.assertEqual(window.urlindex_page._selected_devices(), ["desktop", "mobile"])
+        self.assertEqual(window.query_settings.get("device"), "mobile")
+        window.urlindex_page.device_combo.setCurrentIndex(0)
+        shot_path = Path(self.tmp.name) / "urlindex-shot.png"
+        shot_path.write_bytes(b"png")
+        window.urlindex_page._render_row({
+            "url": "https://example.com/a", "engine": "baidu", "engine_label": "百度",
+            "device": "desktop", "device_label": "桌面端",
+            "status": "indexed", "position": 1, "title": "标题", "hit_url": "",
+            "note": "", "query": "", "search_url": "", "checked_at": "2026-12-18 12:00:00",
+            "screenshot": str(shot_path),
+        })
+        shot_cell = window.urlindex_page.table.item(0, 6)
+        self.assertEqual(shot_cell.text(), "查看")
+        self.assertEqual(shot_cell.data(Qt.UserRole), str(shot_path))
+        self.assertEqual(window.urlindex_page.table.horizontalHeaderItem(6).text(), "截图")
+        self.assertEqual(window.urlindex_page.table.item(0, 2).text(), "桌面端")
         self.assertEqual(window.history_page.run_table.columnCount(), 5)
         self.assertEqual(window.history_page.result_table.columnCount(), 7)
         run_id = window.library.start_query_run(
@@ -140,10 +203,71 @@ class UiSmokeTests(unittest.TestCase):
         window.library.close()
         window.close()
 
+    def test_audit_page_mainline(self) -> None:
+        from app import MainWindow
+        from ui_audit import AuditSettingsDialog
+
+        from PySide6.QtCore import QSettings
+
+        window = MainWindow()
+        try:
+            page = window.audit_page
+            page._settings = QSettings(str(Path(self.tmp.name) / "audit.ini"), QSettings.IniFormat)
+            self.assertEqual(
+                [page.result_tabs.tabText(i) for i in range(page.result_tabs.count())],
+                ["② 优先修复", "问题与页面", "历史趋势"],
+            )
+            self.assertEqual(page.mode_combo.count(), 3)
+            self.assertEqual(
+                [page.mode_combo.itemData(i) for i in range(page.mode_combo.count())],
+                ["spider", "list", "sitemap"],
+            )
+            page.mode_combo.setCurrentIndex(page.mode_combo.findData("list"))
+            self.assertEqual(page.values["source"], "list")
+            self.assertEqual(page.step_label.text(), "① 网址列表")
+            self.assertFalse(page.site.isVisibleTo(page))
+            self.assertTrue(page.source_edit.isVisibleTo(page))
+            self.assertTrue(page.browse_btn.isVisibleTo(page))
+            page.mode_combo.setCurrentIndex(page.mode_combo.findData("sitemap"))
+            self.assertEqual(page.step_label.text(), "① Sitemap")
+            self.assertIn("sitemap", page.source_edit.placeholderText())
+            page._save_settings({**page.values, "source": "spider", "source_path": ""})
+            self.assertEqual(page._mode(), "spider")
+            self.assertTrue(page.site.isVisibleTo(page))
+            self.assertEqual(page.fix_sev_filter.currentData(), "hm")
+            self.assertEqual(page.kind_sev_filter.currentData(), "hm")
+            self.assertIsNotNone(page.tools_btn.menu())
+            submenus = [a.menu() for a in page.tools_btn.menu().actions() if a.menu() is not None]
+            self.assertEqual(len(submenus), 5)
+            self.assertEqual(len(page._export_actions), 4)
+            self.assertEqual(len(page._tool_actions_data), 23)
+
+            dlg = AuditSettingsDialog(page.values, window)
+            self.assertEqual(
+                [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())],
+                ["① 抓取范围", "② 渲染与网络", "③ 登录与报告"],
+            )
+            dlg._apply_preset("quick")
+            self.assertEqual(dlg.max_urls.value(), 500)
+            self.assertEqual(dlg.max_depth.value(), 5)
+            self.assertEqual(dlg.workers.value(), 6)
+            dlg._apply_preset("deep")
+            self.assertTrue(dlg.render.isChecked())
+            self.assertTrue(dlg.render_axe.isChecked())
+            self.assertTrue(dlg.probe_images.isChecked())
+            self.assertTrue(dlg.values()["probe_images"])
+            dlg._apply_preset("standard")
+            self.assertFalse(dlg.render.isChecked())
+            self.assertEqual(dlg.max_urls.value(), 3000)
+        finally:
+            window.library.close()
+            window.close()
+
     def test_theme_switch(self) -> None:
         from PySide6.QtCore import QSettings
 
         import ui_theme
+        from PySide6.QtCore import Qt
         from app import MainWindow
 
         window = MainWindow()

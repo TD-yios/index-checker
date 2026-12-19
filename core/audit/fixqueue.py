@@ -157,7 +157,9 @@ def build(store: AuditStore, run_id: int) -> dict[str, Any]:
             "action": action,
             "source": source,
         })
-    rows.sort(key=lambda r: (-r["score"], -r["share"], r["kind"]))
+    # 先按严重度分档（高 → 中 → 低），同档再按「影响页数 × 权重」排序；
+    # 避免 200 页的低危项压过 7 页的高危项，导致 Top 清单看不出真正先修什么。
+    rows.sort(key=lambda r: (-r["weight"], -r["score"], -r["share"], r["kind"]))
     for index, row in enumerate(rows, 1):
         row["rank"] = index
 

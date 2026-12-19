@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import tempfile
 import unittest
@@ -165,10 +166,58 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(matched)
         self.assertEqual(url, "http://www.example.com/")
 
+    def test_toutiao_mobile_zlink_jump_is_unwrapped(self) -> None:
+        from urllib.parse import urlencode
+
+        inner = "https://article.zlink.toutiao.com/J4dQM?" + urlencode(
+            {"h5_url": "https://www.example.com/path?a=1"}
+        )
+        href = "https://sou.toutiao.com/search/jump?" + urlencode(
+            {"aid": "1455", "url": inner}
+        )
+        self.assertEqual(
+            decode_wrapped_url(href, "toutiao"),
+            "https://www.example.com/path?a=1",
+        )
+        item = ResultItem(rank=1, title="示例品牌", href=href, display="")
+        matched, url = judge_hit(item, "example.com", "toutiao")
+        self.assertTrue(matched)
+        self.assertEqual(url, "https://www.example.com/path?a=1")
+
     def test_toutiao_engine_is_registered(self) -> None:
         engine = get_engine("toutiao")
         self.assertEqual(engine.name, "toutiao")
         self.assertIn("so.toutiao.com", engine.build_url("示例品牌", 1, 10))
+
+    def test_mobile_engine_selectors_and_builders(self) -> None:
+        from core import engines
+
+        bao = engines.get_engine("baidu")
+        self.assertIs(bao.extract_js(True), engines.BAIDU_MOBILE_JS)
+        self.assertIn("smartapps", engines.BAIDU_MOBILE_JS)
+        self.assertIn("video/page", engines.BAIDU_MOBILE_JS)
+        google = engines.get_engine("google")
+        self.assertIs(google.extract_js(True), engines.GOOGLE_MOBILE_JS)
+        tj = engines.get_engine("toutiao")
+        self.assertIs(tj.extract_js(True), engines.TOUTIAO_MOBILE_JS)
+        self.assertIn("natural-card", engines.TOUTIAO_MOBILE_JS)
+        self.assertIn("zlink.toutiao.com", engines.TOUTIAO_MOBILE_JS)
+        self.assertIn(".suggest-div", bao.suggest_selectors_for(True))
+        self.assertIn(".sug", bao.mobile_suggest_items)
+        self.assertTrue(any("middle-panel_" in s for s in tj.suggest_selectors_for(True)))
+        self.assertTrue(any("associate-item_" in s for s in tj.mobile_suggest_items))
+        self.assertEqual(tj.wait_selector_for(True), ".result-content")
+        self.assertEqual(tj.home_url_for(True), "https://m.toutiao.com/")
+        page1 = tj.build_url("吉利汽车", 1, 10, mobile=True)
+        self.assertIn("dvpf=wap", page1)
+        self.assertNotIn("start_index=", page1)
+        page2 = tj.build_url("吉利汽车", 2, 10, mobile=True)
+        self.assertIn("start_index=10", page2)
+        self.assertIn("offset=10", page2)
+        bing = engines.get_engine("bing")
+        bing_url = bing.build_url("测试", 2, 10, mobile=True)
+        self.assertIn("first=11", bing_url)
+        self.assertNotIn("count=", bing_url)
 
 
 class ProxyTests(unittest.TestCase):
@@ -187,6 +236,12 @@ class ProxyTests(unittest.TestCase):
 
 
 class ConfigTests(unittest.TestCase):
+    def test_device_default_and_override(self) -> None:
+        self.assertEqual(JobConfig().device, "desktop")
+        self.assertEqual(JobConfig.from_dict({}).device, "desktop")
+        self.assertEqual(JobConfig.from_dict({"device": " MOBILE "}).device, "mobile")
+        self.assertEqual(JobConfig.from_dict({"device": "tablet"}).device, "desktop")
+
     def test_captcha_retry_defaults(self) -> None:
         cfg = JobConfig.from_dict({})
         self.assertEqual(cfg.captcha_retry, 3)
@@ -296,6 +351,318 @@ class ReportTests(unittest.TestCase):
             # 参数区只占 2、3 两行，表头从第 5 行开始
             self.assertIsNone(ws.cell(row=4, column=1).value)
             self.assertEqual(ws.cell(row=5, column=1).value, "时间")
+
+
+class BrowserEnvTests(unittest.TestCase):
+    def test_init_script_keeps_native_fingerprint(self) -> None:
+        from core import checker
+
+        script = checker._init_script()
+        self.assertIn("navigator.webdriver", script)
+        self.assertNotIn("plugins", script)
+        self.assertNotIn("languages", script)
+        self.assertNotIn("window.chrome", script)
+
+    def test_mobile_init_script_overrides_platform(self) -> None:
+        from core import checker
+
+        desktop = checker._init_script()
+        mobile = checker._init_script(True)
+        self.assertNotIn("Linux armv8l", desktop)
+        self.assertIn("Linux armv8l", mobile)
+        self.assertIn("navigator.webdriver", mobile)
+        self.assertNotIn("plugins", mobile)
+
+
+class ProxyGeoTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from core import proxy
+
+        proxy._GEO_CACHE.clear()
+
+    def tearDown(self) -> None:
+        from core import proxy
+
+        proxy._GEO_CACHE.clear()
+
+    @staticmethod
+    def _fake_opener(payload):
+        from unittest import mock
+        body = json.dumps(payload).encode("utf-8")
+
+        class _Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return body
+
+        opener = mock.MagicMock()
+        opener.open.return_value = _Resp()
+        return opener
+
+    def test_lookup_parses_and_caches(self) -> None:
+        from unittest import mock
+        from core import proxy
+
+        payload = {
+            "status": "success", "country": "Hong Kong", "countryCode": "HK",
+            "regionName": "Kowloon", "city": "Hong Kong",
+            "timezone": "Asia/Hong_Kong", "query": "203.0.113.9",
+        }
+        opener = self._fake_opener(payload)
+        with mock.patch.object(proxy.urllib.request, "build_opener", return_value=opener):
+            first = proxy.lookup_exit_location("http://127.0.0.1:17897")
+            second = proxy.lookup_exit_location("http://127.0.0.1:17897")
+        self.assertEqual(first["timezone"], "Asia/Hong_Kong")
+        self.assertEqual(first["country_code"], "HK")
+        self.assertEqual(second, first)
+        self.assertEqual(opener.open.call_count, 1)
+
+    def test_lookup_failure_and_bad_timezone_fallback_empty(self) -> None:
+        from unittest import mock
+        from core import proxy
+
+        opener = mock.MagicMock()
+        opener.open.side_effect = OSError("blocked")
+        with mock.patch.object(proxy.urllib.request, "build_opener", return_value=opener):
+            self.assertEqual(proxy.lookup_exit_location("http://127.0.0.1:17898"), {})
+
+        payload = {
+            "status": "success", "country": "X", "countryCode": "XX",
+            "city": "Y", "timezone": "../../etc/passwd", "query": "203.0.113.10",
+        }
+        opener2 = self._fake_opener(payload)
+        with mock.patch.object(proxy.urllib.request, "build_opener", return_value=opener2):
+            self.assertEqual(proxy.lookup_exit_location("http://127.0.0.1:17899"), {})
+        self.assertEqual(proxy.lookup_exit_location(""), {})
+
+    def test_browser_session_aligns_timezone_screen_and_init_script(self) -> None:
+        from unittest import mock
+        from core import checker
+        from core.browser import BrowserChoice
+
+        events = []
+        cfg = JobConfig()
+        cfg.engines["google"]["proxy"] = "http://127.0.0.1:7897"
+        cfg.headless = False
+        ctx = mock.MagicMock()
+        ctx.pages = []
+        page = mock.MagicMock()
+        ctx.new_page.return_value = page
+        browser = mock.MagicMock()
+        browser.launch_persistent_context.return_value = ctx
+        pw = mock.MagicMock()
+        pw.chromium = browser
+        sync_pw = mock.MagicMock()
+        sync_pw.start.return_value = pw
+        choice = BrowserChoice("chrome", Path("C:/fake/chrome.exe"), "chrome",
+                               "159.0.0.0", "chrome")
+        geo = {"timezone": "Asia/Hong_Kong", "country": "Hong Kong",
+               "country_code": "HK", "city": "Hong Kong"}
+        root = Path(__file__).resolve().parent.parent / ".tmp"
+        root.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            with mock.patch("playwright.sync_api.sync_playwright", return_value=sync_pw), \
+                 mock.patch.object(checker, "select_browser", return_value=choice), \
+                 mock.patch.object(checker, "lookup_exit_location", return_value=geo), \
+                 mock.patch.object(checker, "_screen_size", return_value=(1920, 1080)), \
+                 mock.patch.object(checker, "data_dir", return_value=Path(tmp)):
+                sess = checker.BrowserSession("google", cfg, events.append)
+                sess.start()
+        opts = browser.launch_persistent_context.call_args.kwargs
+        self.assertEqual(opts["timezone_id"], "Asia/Hong_Kong")
+        self.assertEqual(opts["locale"], "zh-CN")
+        self.assertEqual(opts["screen"], {"width": 1920, "height": 1080})
+        self.assertEqual(opts["viewport"], {"width": 1440, "height": 900})
+        self.assertNotIn("extra_http_headers", opts)
+        self.assertIn("--force-webrtc-ip-handling-policy=default_public_interface_only",
+                      opts["args"])
+        script = ctx.add_init_script.call_args.args[0]
+        self.assertNotIn("plugins", script)
+        self.assertTrue(any("代理出口" in e.get("message", "") and
+                            "Asia/Hong_Kong" in e.get("message", "") for e in events))
+
+    def test_browser_session_mobile_emulation_options(self) -> None:
+        from unittest import mock
+        from core import checker
+        from core.browser import BrowserChoice
+
+        events = []
+        cfg = JobConfig()
+        cfg.device = "mobile"
+        cfg.headless = False
+        ctx = mock.MagicMock()
+        ctx.pages = []
+        page = mock.MagicMock()
+        ctx.new_page.return_value = page
+        browser = mock.MagicMock()
+        browser.launch_persistent_context.return_value = ctx
+        pw = mock.MagicMock()
+        pw.devices = {}
+        pw.chromium = browser
+        sync_pw = mock.MagicMock()
+        sync_pw.start.return_value = pw
+        choice = BrowserChoice("chrome", Path("C:/fake/chrome.exe"), "chrome",
+                               "159.0.0.0", "chrome")
+        root = Path(__file__).resolve().parent.parent / ".tmp"
+        root.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            with mock.patch("playwright.sync_api.sync_playwright", return_value=sync_pw), \
+                 mock.patch.object(checker, "select_browser", return_value=choice), \
+                 mock.patch.object(checker, "_screen_size", return_value=(1920, 1080)), \
+                 mock.patch.object(checker, "data_dir", return_value=Path(tmp)):
+                sess = checker.BrowserSession("baidu", cfg, events.append)
+                sess.start()
+        opts = browser.launch_persistent_context.call_args.kwargs
+        self.assertTrue(opts["is_mobile"])
+        self.assertTrue(opts["has_touch"])
+        self.assertEqual(opts["device_scale_factor"], 2.625)
+        self.assertEqual(opts["viewport"], {"width": 412, "height": 839})
+        self.assertEqual(opts["screen"], {"width": 412, "height": 915})
+        self.assertIn("Android 14; Pixel 7", opts["user_agent"])
+        self.assertIn("Mobile Safari", opts["user_agent"])
+        self.assertTrue(str(opts["user_data_dir"]).endswith("baidu_mobile"))
+        self.assertTrue(any("移动端模式" in e.get("message", "") and
+                            "Pixel 7" in e.get("message", "") for e in events))
+
+
+class _FakeAnchor:
+    def __init__(self, href: str, page, index: int, hidden: bool = False) -> None:
+        self.href = href
+        self.page = page
+        self.index = index
+        self.hidden = hidden
+        self.clicked = False
+
+    def get_attribute(self, name: str):
+        return self.href if name == "href" else None
+
+    def bounding_box(self):
+        if self.hidden:
+            return {"width": 0, "height": 0}
+        return {"x": 10, "y": 10, "width": 64, "height": 24}
+
+    def click(self, timeout=None):
+        self.clicked = True
+        self.page.url = "https://so.toutiao.com/search?" + self.href.split("?", 1)[1]
+        self.page.clicked.append(self.index)
+
+
+class _FakeToutiaoPage:
+    def __init__(self) -> None:
+        self.url = "https://so.toutiao.com/search?keyword=x&dvpf=wap"
+        self.clicked: list[int] = []
+        self.anchors = [
+            _FakeAnchor("/search?keyword=x&start_index=10&offset=10", self, 0),
+            _FakeAnchor("/search?keyword=x&start_index=20&offset=20", self, 1, hidden=True),
+        ]
+        self.waits: list[int] = []
+
+    def query_selector_all(self, selector: str):
+        return self.anchors
+
+    def wait_for_timeout(self, ms: int) -> None:
+        self.waits.append(ms)
+
+
+class MobileToutiaoPaginationTests(unittest.TestCase):
+    def test_mobile_next_page_clicks_matching_start_index(self) -> None:
+        from core import checker
+
+        cfg = JobConfig()
+        cfg.device = "mobile"
+        cfg.wait_timeout = 1
+        sess = checker.BrowserSession("toutiao", cfg, lambda ev: None)
+        page = _FakeToutiaoPage()
+        sess.page = page
+        self.assertTrue(sess._toutiao_next_page(2, 10))
+        self.assertEqual(page.clicked, [0])
+        self.assertIn("start_index=10", page.url)
+        self.assertTrue(page.anchors[0].clicked)
+        self.assertFalse(page.anchors[1].clicked)
+
+    def test_mobile_reopen_page_replays_from_page_one(self) -> None:
+        from core import checker
+
+        cfg = JobConfig()
+        cfg.device = "mobile"
+        cfg.wait_timeout = 1
+        sess = checker.BrowserSession("toutiao", cfg, lambda ev: None)
+        calls: list[int] = []
+        sess.navigate_search = lambda kw, p, per, target="": (calls.append(p), "u")[1]
+        self.assertEqual(sess.reopen_page("x", 3, 10), "u")
+        self.assertEqual(calls, [1, 2, 3])
+
+
+class _FakeBaiduAnchor:
+    def __init__(self, href: str, cls: str = "new-nextpage-only") -> None:
+        self.href = href
+        self.cls = cls
+
+    def get_attribute(self, name: str):
+        if name == "href":
+            return self.href
+        if name == "class":
+            return self.cls
+        return None
+
+
+class _FakeBaiduPage:
+    def __init__(self) -> None:
+        self.url = "https://www.baidu.com/s?wd=x&pn=0"
+        self.next_href = (
+            "https://m.baidu.com/from=844b/s?pn=10&word=x"
+            "&rsv_pq=1&rsv_t=abc"
+        )
+        self.anchors = [
+            _FakeBaiduAnchor(self.next_href),
+            _FakeBaiduAnchor("https://m.baidu.com/from=844b/s?pn=0&word=x", ""),
+        ]
+        self.goto_urls: list[str] = []
+        self.waits: list[int] = []
+
+    def query_selector_all(self, selector: str):
+        return self.anchors
+
+    def goto(self, url: str, wait_until=None, timeout=None):
+        self.goto_urls.append(url)
+        self.url = url
+
+    def wait_for_timeout(self, ms: int) -> None:
+        self.waits.append(ms)
+
+
+class MobileBaiduPaginationTests(unittest.TestCase):
+    def test_mobile_next_page_uses_generated_pn_link(self) -> None:
+        from core import checker
+
+        cfg = JobConfig()
+        cfg.device = "mobile"
+        cfg.wait_timeout = 1
+        sess = checker.BrowserSession("baidu", cfg, lambda ev: None)
+        page = _FakeBaiduPage()
+        sess.page = page
+        got = sess.navigate_search("x", 2, 10)
+        self.assertEqual(got, page.next_href)
+        self.assertEqual(page.goto_urls, [page.next_href])
+        self.assertTrue(any("700" in str(ms) for ms in page.waits) or page.waits)
+
+    def test_mobile_next_page_returns_false_without_matching_link(self) -> None:
+        from core import checker
+
+        cfg = JobConfig()
+        cfg.device = "mobile"
+        cfg.wait_timeout = 1
+        sess = checker.BrowserSession("baidu", cfg, lambda ev: None)
+        page = _FakeBaiduPage()
+        page.anchors = [_FakeBaiduAnchor("https://m.baidu.com/s?pn=0&word=x", "")]
+        sess.page = page
+        self.assertFalse(sess._baidu_mobile_next_page(2, 10))
+        self.assertEqual(page.goto_urls, [])
 
 
 if __name__ == "__main__":
